@@ -41,8 +41,8 @@ def store_layout(package, actions, catalog, repository_actions):
     for mid in (910, 911, 926, 927):
         ET.SubElement(models, "raDataModel", id=str(mid))
     labels = {915: "Android Auto", 916: "Check for updates", 917: "Release notes",
-              918: "Install", 919: "Update", 920: "Delete"}
-    for mid, tid in ((912, 915), (913, 916), (914, 917), (921, 918), (922, 919), (923, 920)):
+              918: "Install", 919: "Update", 920: "Delete", 924: "Description", 928: "No description available"}
+    for mid, tid in ((912, 915), (913, 916), (914, 917), (921, 918), (922, 919), (923, 920), (925, 924)):
         ET.SubElement(ET.SubElement(models, "textIdModel", id=str(mid), textId=str(tid)), "synonyms")
     for i, entry in enumerate(catalog):
         mid = 4200 + i
@@ -55,9 +55,9 @@ def store_layout(package, actions, catalog, repository_actions):
     controls = ET.SubElement(panel, "components")
     for i, mid in enumerate((910, 911, 927)):
         ET.SubElement(controls, "label", id=str(2911+i), model=str(mid))
-    for action in range(900, 906):
+    for action in range(900, 907):
         ET.SubElement(app.find("actions"), "raAction", id=str(action))
-    for i, (mid, action) in enumerate(((913,905),(914,904),(921,901),(922,902),(923,903))):
+    for i, (mid, action) in enumerate(((913,905),(914,904),(921,901),(922,902),(923,903),(925,906))):
         ET.SubElement(controls, "button", id=str(2914+i), model=str(mid), action=str(action))
     ids = [element.attrib["id"] for element in app.iter() if "id" in element.attrib]
     if len(ids) != len(set(ids)):

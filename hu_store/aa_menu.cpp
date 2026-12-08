@@ -92,6 +92,14 @@ void finished(void *) {
     fprintf(stderr, "EntryStore %s operation=%s result=%d\n", runningName, operation, code);
     if (strcmp(runningId, selected->id))
         return;
+    if (!strcmp(operation, "description") && (code == 0 || code == 4)) {
+        status[0] = 0;
+        redraw();
+        char path[192];
+        metadataPath(path, sizeof(path), "DESCRIPTION");
+        showAppDescription(instance, selected->id, selected->name, code == 0 ? path : nullptr);
+        return;
+    }
     const char *message = "Operation failed";
     if (code == 0) {
         if (!strcmp(operation, "check"))
@@ -107,7 +115,7 @@ void finished(void *) {
     else if (code == 4)
         message = "Download failed. Check Wi-Fi.";
     else if (code == 5)
-        message = "Release verification failed";
+        message = !strcmp(operation, "description") ? "Description verification failed" : "Release verification failed";
     else if (code == 6)
         message = "Installer refused the change";
     else if (code == 7)
@@ -125,14 +133,22 @@ template <int action> bool manage(void *, const bmw::Parcel &) {
         openNotes();
         return true;
     }
-    operation = action == 901 ? "install" : action == 902 ? "update" : action == 903 ? "delete" : "check";
+    const char *directory = appToolDirectory();
+    if (action == 906 && selected != &userApp && directory) {
+        char path[256];
+        snprintf(path, sizeof(path), "%s/description-%s.txt", directory, selected->id);
+        if (access(path, R_OK) == 0 || selected == catalog) {
+            showAppDescription(instance, selected->id, selected->name, path);
+            return true;
+        }
+    }
+    operation = action == 906 ? "description" : action == 901 ? "install" : action == 902 ? "update" : action == 903 ? "delete" : "check";
     const bool needsOffer = action == 901 || action == 902;
     if (needsOffer && !*offered) {
         snprintf(status, sizeof(status), "Check for updates first");
         redraw();
         return true;
     }
-    const char *directory = appToolDirectory();
     char path[192];
     snprintf(path, sizeof(path), "%s/%s", directory ? directory : "",
              selected == catalog ? "aa-upstream" : selected == &userApp ? "store-native-user" : "store-native");
@@ -176,4 +192,5 @@ void registerAndroidAuto(bmw::PluginApp *app) {
     addAction(app, 903, manage<903>);
     addAction(app, 904, manage<904>);
     addAction(app, 905, manage<905>);
+    addAction(app, 906, manage<906>);
 }

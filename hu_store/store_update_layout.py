@@ -21,8 +21,10 @@ def extend(package, actions):
         964: ("Keine Versionshinweise verfügbar", "No release notes available"),
         965: ("Weiterblättern", "Next page"),
         966: ("Zurückblättern", "Previous page"),
+        967: ("Next page", "Next page"),
+        968: ("Previous page", "Previous page"),
     }
-    for model_id, text_id in ((940, 930), (941, 931), (942, 932), (945, 938), (946, 963), (974, 938), (975, 965), (976, 966)):
+    for model_id, text_id in ((940, 930), (941, 931), (942, 932), (945, 938), (946, 963), (974, 938), (977, 963), (975, 965), (976, 966)):
         model = ET.SubElement(app.find("models"), "textIdModel", id=str(model_id), textId=str(text_id))
         ET.SubElement(model, "synonyms")
     for model_id in (943, 944, 970, 971, 972, 973):
@@ -40,7 +42,7 @@ def extend(package, actions):
     ET.SubElement(controls, "button", id="2945", model="942", action="952")
     ET.SubElement(controls, "button", id="2946", model="946", action="953")
     ET.SubElement(app.find("events"), "focusEvent", id="6960", target="96")
-    reader = ET.SubElement(app.find("hmiStates"), "hmiState", id="96", text="Versionshinweise", textModel="946")
+    reader = ET.SubElement(app.find("hmiStates"), "hmiState", id="96", text="Release notes", textModel="977")
     body = ET.SubElement(reader, "components")
     for model in (970, 971, 972, 973, 974):
         ET.SubElement(body, "label", id=str(2000+model), model=str(model))
