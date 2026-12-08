@@ -32,8 +32,13 @@ def release(directory, key, version, seed):
     (payload / "bin/reader").write_text(f"#!/bin/sh\necho {version}\n")
     notes = work / "notes"
     notes.write_text(f"Release notes for reader {version}.\n")
+    description = seed / "expected-description"
+    description.write_text("Browse saved café guides.\n"
+                           "Read them offline.\n"
+                           "Use the iDrive dial.\n"
+                           "Choose a city to begin.\n", encoding="utf-8")
     assets = work / "assets"
-    package(APP, REPO, version, payload, assets, key, notes, name=TITLE)
+    package(APP, REPO, version, payload, assets, key, notes, name=TITLE, description=description)
     (seed / "expected-key.pem").write_bytes((assets / "store-source-key.pem").read_bytes())
     der = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"])
     (seed / "expected-fingerprint").write_text(hashlib.sha256(der).hexdigest().upper() + "\n")
@@ -78,7 +83,11 @@ def enroll():
 
 
 def install():
-    return (DOWN + PRESS + hmi(f"{TITLE} action=0") + PRESS + operation("check") +
+    return (DOWN + PRESS + hmi(f"{TITLE} action=0") +
+            DOWN * 5 + PRESS + hmi(f"description app={APP} available=1") +
+            f"test ! -e {EXECUTABLE} && $BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n"
+            "#screenshot\n" + PRESS + hmi("description page=2/2") + "#screenshot\n" +
+            "lab_hardkey_press BACK\n#sleep 3\n" + UP * 5 + PRESS + operation("check") +
             DOWN * 2 + PRESS + operation("install") + f'test "$({EXECUTABLE})" = 1.0.0\n#screenshot\n')
 
 
@@ -92,7 +101,9 @@ def update_and_delete():
             f"$BB cp /tmp/good-reader {FEED}/bin--reader\n" + PRESS + operation("update") +
             f'test "$({EXECUTABLE})" = 1.1.0\n#screenshot\n' +
             '"$w" off && test ! -e /sys/class/net/minihome\n' + DOWN + PRESS + operation("delete") +
-            f"test ! -e /opt/entry-store-apps/{APP} && test -s {SOURCE}/KEY.pem\n#screenshot\n")
+            f"test ! -e /opt/entry-store-apps/{APP} && test -s {SOURCE}/KEY.pem\n#screenshot\n" +
+            DOWN + PRESS + hmi(f"description app={APP} available=1") +
+            f"$BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n")
 
 
 def verify(run_dir, script):
@@ -133,7 +144,7 @@ def main():
             product_vm.run(SimpleNamespace(commands=script, probe=False, width=1280, height=480,
                                            display="none"), run_dir=run_dir, seed_dir=seed, persistent_image=disk)
             verify(run_dir, script)
-    print("PASS: iDrive repository enrollment, installation, reboot, signed update and offline deletion")
+    print("PASS: iDrive repository enrollment, paged description before install, reboot, release notes, signed update and offline deletion")
 
 
 if __name__ == "__main__":
