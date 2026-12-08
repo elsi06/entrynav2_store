@@ -18,7 +18,9 @@ const App catalog[] = {
     {"android-auto", "Android Auto", "Jiraiya43/EntryNav2-Android-Auto"},
 #include "app_entries.inc"
 };
-const App *selected = catalog, *runningApp;
+char userId[49], userName[96], userRepository[192], runningId[49], runningName[96];
+const App userApp = {userId, userName, userRepository};
+const App *selected = catalog;
 bmw::PluginApp *instance;
 evo::app::AppRunnable poll;
 pid_t child;
@@ -67,12 +69,15 @@ void openNotes() {
     metadataPath(path, sizeof(path), "NOTES");
     showReleaseNotes(instance, offered, path, true);
 }
-template <unsigned index> bool openApp(void *, const bmw::Parcel &) {
-    selected = &catalog[index];
-    snprintf(status, sizeof(status), "%s", child && selected == runningApp ? "Working..." : "");
+void open(const App *app) {
+    selected = app;
+    snprintf(status, sizeof(status), "%s", child && !strcmp(selected->id, runningId) ? "Working..." : "");
     instance->triggerEvent(6900);
     redraw();
     fprintf(stderr, "EntryStore %s action=0\n", selected->name);
+}
+template <unsigned index> bool openApp(void *, const bmw::Parcel &) {
+    open(&catalog[index]);
     return true;
 }
 void finished(void *) {
@@ -84,8 +89,8 @@ void finished(void *) {
     }
     child = 0;
     int code = pid > 0 && WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : 1;
-    fprintf(stderr, "EntryStore %s operation=%s result=%d\n", runningApp->name, operation, code);
-    if (runningApp != selected)
+    fprintf(stderr, "EntryStore %s operation=%s result=%d\n", runningName, operation, code);
+    if (strcmp(runningId, selected->id))
         return;
     const char *message = "Operation failed";
     if (code == 0) {
@@ -130,7 +135,7 @@ template <int action> bool manage(void *, const bmw::Parcel &) {
     const char *directory = appToolDirectory();
     char path[192];
     snprintf(path, sizeof(path), "%s/%s", directory ? directory : "",
-             selected == catalog ? "aa-upstream" : "store-native");
+             selected == catalog ? "aa-upstream" : selected == &userApp ? "store-native-user" : "store-native");
     const char *args[] = {path, operation, nullptr, nullptr, nullptr, nullptr};
     size_t i = 2;
     if (selected != catalog) {
@@ -144,7 +149,8 @@ template <int action> bool manage(void *, const bmw::Parcel &) {
         snprintf(status, sizeof(status), "Could not start app manager");
     } else {
         child = pid;
-        runningApp = selected;
+        snprintf(runningId, sizeof(runningId), "%s", selected->id);
+        snprintf(runningName, sizeof(runningName), "%s", selected->name);
         snprintf(status, sizeof(status), "Working...");
         evo::app::postRunnable(instance, poll, 400);
     }
@@ -152,9 +158,16 @@ template <int action> bool manage(void *, const bmw::Parcel &) {
     return true;
 }
 } // namespace
+void openRepositoryApp(const char *id, const char *name, const char *repository) {
+    snprintf(userId, sizeof(userId), "%s", id);
+    snprintf(userName, sizeof(userName), "%s", name);
+    snprintf(userRepository, sizeof(userRepository), "%s", repository);
+    open(&userApp);
+}
 void registerAndroidAuto(bmw::PluginApp *app) {
     using evo::app::addAction;
     instance = app;
+    registerRepositories(app);
     evo::app::makeRunnable(poll, finished);
     addAction(app, 900, openApp<0>);
 #include "app_open.inc"

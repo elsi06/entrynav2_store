@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import app_catalog
+import repository_layout
 from store_release import version_number
 from store_update_layout import extend
 
@@ -21,7 +22,7 @@ HMI = "/opt/hmi/bin/HmiMain3D"
 ORIGINAL_HMI = "/opt/hmi/bin/store-original/HmiMain3D"
 
 
-def store_layout(package, actions, catalog):
+def store_layout(package, actions, catalog, repository_actions):
     """Combine the offline Wi-Fi settings and Android Auto manager."""
     xml = package / f"{NAME}.xml"
     tree = ET.parse(xml)
@@ -76,6 +77,7 @@ def store_layout(package, actions, catalog):
     with actions.open("a") as stream:
         stream.write("    addAction(app, 806, action<806>);\n    ::registerAndroidAuto(app);\n")
     extend(package, actions)
+    repository_layout.extend(package, repository_actions)
 
 
 def main():
@@ -120,8 +122,8 @@ def main():
         catalog = app_catalog.load(args.app_catalog)
         app_catalog.build(tmp, arm_compiler(), catalog)
         sources = ["-include", str(HERE / "aa_menu.hpp"), "-include", str(HERE / "store_update_menu.hpp"),
-                   "-I", tmp, HERE / "aa_menu.cpp", HERE / "store_update_menu.cpp", HERE / "release_notes.cpp", HERE / "app_payload.cpp"]
-        wifi_builder.build(emulator, kit, extend_layout=lambda pkg, actions: store_layout(pkg, actions, catalog), extra_sources=sources)
+                   "-I", tmp, HERE / "aa_menu.cpp", HERE / "repository_menu.cpp", HERE / "store_update_menu.cpp", HERE / "release_notes.cpp", HERE / "app_payload.cpp"]
+        wifi_builder.build(emulator, kit, extend_layout=lambda pkg, actions: store_layout(pkg, actions, catalog, tmp / "repository_actions.inc"), extra_sources=sources)
         with (kit / NAME / "NOTICE").open("a") as notice:
             notice.write("\ncJSON v1.7.19\n" + (HERE / "vendor/LICENSE-cJSON").read_text())
         helpers = kit / "mini-extensions"
