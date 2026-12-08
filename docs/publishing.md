@@ -75,3 +75,15 @@ Publication advances the repository's `entrynav2-store-v1` branch in one Git upd
 Users enter `owner/repo` under **Apps → Repositories → Add repository** and confirm the publisher's SHA-256 key fingerprint. For channel packages, the car reads the last successfully published Store version from the dedicated branch. An incompatible upstream release or a failed build leaves that version available. Once a channel has been selected, a download or signature failure leaves the installed app in place. The Store verifies the package identity, target, signature and file hashes. Users can remove the managed app offline.
 
 Legacy v1 packages attached to the latest stable GitHub release remain supported. An already enrolled legacy app can adopt the channel on **Check for updates** when its first channel package verifies under the same pinned key and identity. In a built-in JSON catalog, set `"channel": "entrynav2-store-v1"` to select the branch explicitly. Android Auto's reserved system paths require a Store-curated catalog entry and a pinned key. An arbitrary repository cannot claim that profile.
+
+## Reproduce the Android Auto layout test
+
+Use the Android Auto fork checkout containing the manifest, a prepared EntryEvo emulator, and the official signed `entrynav2-android-auto-0.13.0-rc.23-armhf.tar` and `entrynav2-android-auto-1.0.0-armhf.tar` archives. Run the following command from the Store checkout.
+
+```sh
+python3 hu_store/check_publisher_fork.py artifacts/hu-store/fork-layout \
+  --fork ../EntryNav2-Android-Auto --archives /path/to/signed-archives \
+  --emulator ../EntryEvo-Emulator
+```
+
+The test uses a temporary checkout, an ephemeral publisher key, and a local HTTPS server. The first archive supplies the bytes for the numeric test version `0.13.0`. The second supplies `1.0.0`. The test records both mappings, the rejected stale mapping, and iDrive results in the output directory. The default Store build continues to use the original Android Auto upstream adapter. The emulator test build selects the fork's native channel and pins the temporary key.
