@@ -17,7 +17,6 @@ HERE = Path(__file__).resolve().parent
 REPO = "a/b"
 APP = "sample-reader"
 TITLE = "Sample reader"
-FEED = f"/export/{REPO}/releases/latest/download"
 EXECUTABLE = f"/opt/entry-store-apps/{APP}/active/bin/reader"
 SOURCE = f"/var/local/data/entry-store/sources/{APP}"
 PRESS = "lab_knob_press\n#sleep 2\n"
@@ -25,7 +24,7 @@ DOWN = "lab_knob_turn -1\n#sleep 1\n"
 UP = "lab_knob_turn 1\n#sleep 1\n"
 
 
-def release(directory, key, version, seed):
+def release(directory, key, version, seed, channel):
     work = directory / version
     payload = work / "payload"
     (payload / "bin").mkdir(parents=True)
@@ -42,7 +41,7 @@ def release(directory, key, version, seed):
     (seed / "expected-key.pem").write_bytes((assets / "store-source-key.pem").read_bytes())
     der = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"])
     (seed / "expected-fingerprint").write_text(hashlib.sha256(der).hexdigest().upper() + "\n")
-    feed = seed / REPO / "releases/latest/download"
+    feed = seed / REPO / channel
     feed.mkdir(parents=True)
     for asset in assets.iterdir():
         data = asset.read_bytes()
@@ -91,14 +90,15 @@ def install():
             DOWN * 2 + PRESS + operation("install") + f'test "$({EXECUTABLE})" = 1.0.0\n#screenshot\n')
 
 
-def update_and_delete():
+def update_and_delete(channel="releases/latest/download"):
+    feed = f"/export/{REPO}/{channel}"
     return (f'test "$(cat {SOURCE}/REPO)" = {REPO} && test "$({EXECUTABLE})" = 1.0.0\n' +
             DOWN + PRESS + hmi(f"{TITLE} action=0") + PRESS + operation("check") +
             DOWN + PRESS + hmi("notes version=1.1.0 available=1") + "#screenshot\n" +
             "lab_hardkey_press BACK\n#sleep 3\n" + UP * 2 + DOWN * 3 +
-            f"$BB cp {FEED}/bin--reader /tmp/good-reader && $BB cp {FEED}/RELEASE_NOTES.txt {FEED}/bin--reader\n" +
+            f"$BB cp {feed}/bin--reader /tmp/good-reader && $BB cp {feed}/RELEASE_NOTES.txt {feed}/bin--reader\n" +
             PRESS + operation("update", 5) + f'test "$({EXECUTABLE})" = 1.0.0\n' +
-            f"$BB cp /tmp/good-reader {FEED}/bin--reader\n" + PRESS + operation("update") +
+            f"$BB cp /tmp/good-reader {feed}/bin--reader\n" + PRESS + operation("update") +
             f'test "$({EXECUTABLE})" = 1.1.0\n#screenshot\n' +
             '"$w" off && test ! -e /sys/class/net/minihome\n' + DOWN + PRESS + operation("delete") +
             f"test ! -e /opt/entry-store-apps/{APP} && test -s {SOURCE}/KEY.pem\n#screenshot\n" +
@@ -119,6 +119,8 @@ def main():
     parser.add_argument("image", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--emulator", type=Path, default=HERE.parents[1] / "EntryEvo-Emulator")
+    parser.add_argument("--migrate-channel", action="store_true",
+                        help="Enroll a legacy release and publish its update on the dedicated Store branch")
     args = parser.parse_args()
     emulator = args.emulator.resolve()
     sys.path[:0] = [str(emulator), str(emulator / "android_auto"), str(emulator / "android_auto/tests")]
@@ -132,11 +134,20 @@ def main():
         key = work / "publisher.key"
         subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
                         "-out", key], check=True, stderr=subprocess.DEVNULL)
-        for version, controls in (("1.0.0", enroll() + install()), ("1.1.0", update_and_delete())):
+        channel = "entrynav2-store-v1" if args.migrate_channel else "releases/latest/download"
+        for version, controls in (("1.0.0", enroll() + install()), ("1.1.0", update_and_delete(channel))):
             phase = work / version
             phase.mkdir()
-            seed = prepare_wifi_test(phase, emulator)
-            release(work, key, version, seed)
+            seed = prepare_wifi_test(phase, emulator, hosts=("raw.githubusercontent.com",))
+            release_channel = "releases/latest/download" if version == "1.0.0" else channel
+            release(work, key, version, seed, release_channel)
+            if release_channel == "releases/latest/download":
+                raw = seed / REPO / "entrynav2-store-v1"
+                raw.mkdir(parents=True)
+                for name in ("store-source.txt", "store-package.manifest"):
+                    (raw / name).write_bytes(b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            expected = "latest" if release_channel == "releases/latest/download" else release_channel
+            controls += f'test "$(cat {SOURCE}/CHANNEL)" = {expected}\n'
             run_dir = output / version
             run_dir.mkdir()
             script = run_dir / "controls.cmds"

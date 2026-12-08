@@ -13,13 +13,13 @@ const char *appToolDirectory();
 namespace {
 struct App {
     const char *id, *name, *repository;
+    bool upstream;
 };
 const App catalog[] = {
-    {"android-auto", "Android Auto", "Jiraiya43/EntryNav2-Android-Auto"},
 #include "app_entries.inc"
 };
 char userId[49], userName[96], userRepository[192], runningId[49], runningName[96];
-const App userApp = {userId, userName, userRepository};
+const App userApp = {userId, userName, userRepository, false};
 const App *selected = catalog;
 bmw::PluginApp *instance;
 evo::app::AppRunnable poll;
@@ -35,7 +35,7 @@ void text(unsigned id, const char *s) {
     instance->updateModel(id, bmw::BasicString<unsigned short>(value));
 }
 void metadataPath(char *path, size_t capacity, const char *name) {
-    if (selected == catalog)
+    if (selected->upstream)
         snprintf(path, capacity, "/run/entry-store-aa/current/%s", name);
     else
         snprintf(path, capacity, "/run/entry-store-app-offers/%s/%s", selected->id, name);
@@ -151,10 +151,10 @@ template <int action> bool manage(void *, const bmw::Parcel &) {
     }
     char path[192];
     snprintf(path, sizeof(path), "%s/%s", directory ? directory : "",
-             selected == catalog ? "aa-upstream" : selected == &userApp ? "store-native-user" : "store-native");
+             selected->upstream ? "aa-upstream" : selected == &userApp ? "store-native-user" : "store-native");
     const char *args[] = {path, operation, nullptr, nullptr, nullptr, nullptr};
     size_t i = 2;
-    if (selected != catalog) {
+    if (!selected->upstream) {
         args[i++] = selected->id;
         args[i++] = selected->repository;
     }

@@ -19,10 +19,16 @@ def load(path):
     if not isinstance(entries, list) or len(entries) > 64:
         raise ValueError("Expected a catalog list of up to 64 apps")
     seen = set()
-    repositories = {"jiraiya43/entrynav2-android-auto"}
+    repositories = set()
     for entry in entries:
-        if not isinstance(entry, dict) or set(entry) - {"description"} != {"id", "name", "repository", "public_key"}:
+        if not isinstance(entry, dict) or set(entry) - {"description", "channel"} != {"id", "name", "repository", "public_key"}:
             raise ValueError("Each catalog app needs id, name, repository and public_key")
+        if entry.get("channel", "latest") not in ("latest", "entrynav2-store-v1"):
+            raise ValueError("Unknown catalog release channel")
+        if entry["id"] == "android-auto" and entry.get("channel") != "entrynav2-store-v1":
+            raise ValueError("Native Android Auto requires the Store publication channel")
+        if entry["id"] != "android-auto" and entry["repository"].lower() == "jiraiya43/entrynav2-android-auto":
+            raise ValueError("Android Auto repository is reserved")
         if "description" in entry:
             if not isinstance(entry["description"], str):
                 raise ValueError("Catalog description must be text")
@@ -42,11 +48,13 @@ def load(path):
 def build(directory, compiler, catalog):
     helpers = directory / "app-tools"
     helpers.mkdir()
+    aa = next((entry for entry in catalog if entry["id"] == "android-auto"), None)
+    aa_flags = [f'-DAA_NATIVE_SOURCE="{aa["repository"]}"'] if aa else []
     for name, sources in {
         "aa-fetch": [HERE / "store_online.c", "-lresolv"],
         "aa-upstream": [HERE / "aa_upstream.c", HERE / "vendor/cJSON.c", "-lm"],
         "aa-unpack": [HERE / "aa_install.c"],
-        "store-install": [HERE / "store_install.c"],
+        "store-install": [*aa_flags, HERE / "store_install.c"],
         "store-description-text": [HERE / "description_text.c"],
     }.items():
         subprocess.run([*compiler, *sources, "-o", helpers / name], check=True)
@@ -62,6 +70,8 @@ def build(directory, compiler, catalog):
         "Use Android Auto on the iDrive display to access navigation, music, and other compatible "
         "apps from your Android phone.", encoding="utf-8")
     for entry in catalog:
+        if entry.get("channel") == "entrynav2-store-v1":
+            (helpers / f"channel-{entry['id']}").write_text("entrynav2-store-v1\n", encoding="ascii")
         if "description" in entry:
             (helpers / f"description-{entry['id']}.txt").write_bytes(entry["description"])
         subprocess.run(["openssl", "rsa", "-pubin", "-in", entry["public_key"], "-pubout",
@@ -82,9 +92,12 @@ def build(directory, compiler, catalog):
             table.append(f'{{"{f.name}",blob{i},sizeof(blob{i}),0{400 if f.suffix == ".pem" else 700}}}')
         out.write("static const Blob blobs[] = {" + ",".join(table) + "};\n")
         out.write(f'static const char destination[] = "/run/entry-store-aa-tools.{digest.hexdigest()}";\n')
+    ordinary = [entry for entry in catalog if entry["id"] != "android-auto"]
     with (directory / "app_entries.inc").open("w") as out:
-        for entry in catalog:
-            out.write('{"%s","%s","%s"},\n' % (entry["id"],entry["name"],entry["repository"]))
+        source = aa["repository"] if aa else "Jiraiya43/EntryNav2-Android-Auto"
+        out.write('{"android-auto","Android Auto","%s",%s},\n' % (source, "false" if aa else "true"))
+        for entry in ordinary:
+            out.write('{"%s","%s","%s",false},\n' % (entry["id"],entry["name"],entry["repository"]))
     with (directory / "app_open.inc").open("w") as out:
-        for i in range(len(catalog)):
+        for i in range(len(ordinary)):
             out.write(f"addAction(app,{4000+i},openApp<{i+1}>);\n")

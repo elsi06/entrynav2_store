@@ -47,8 +47,16 @@ if [ "$op" = discover ]; then
     "$bb" rm -rf "$preview"
     work=$("$bb" mktemp -d /run/entry-store-source.XXXXXX) || exit 6
     trap '"$bb" rm -rf "$work"' EXIT
-    base=https://github.com/$input/releases/latest/download
-    for asset in store-source.txt store-source-key.pem store-source.txt.sig; do
+    channel=entrynav2-store-v1
+    base=https://raw.githubusercontent.com/$input/$channel
+    if ! "$tools/aa-fetch" "$base/store-source.txt" "$work/store-source.txt"; then
+        channel=latest
+        base=https://github.com/$input/releases/latest/download
+        "$tools/aa-fetch" "$base/store-source.txt" "$work/store-source.txt" || exit 4
+    fi
+    printf '%s\n' "$channel" > "$work/CHANNEL"
+    [ "$("$bb" wc -c < "$work/store-source.txt")" -le 8192 ] || exit 5
+    for asset in store-source-key.pem store-source.txt.sig; do
         "$tools/aa-fetch" "$base/$asset" "$work/$asset" || exit 4
         [ "$("$bb" wc -c < "$work/$asset")" -le 8192 ] || exit 5
     done
@@ -90,7 +98,7 @@ available || exit 7
 # Rename on the same persistent filesystem makes incomplete enrollment invisible.
 work=$("$bb" mktemp -d "$sources/.new.XXXXXX") || exit 6
 trap '"$bb" rm -rf "$work"' EXIT
-for field in NAME REPO FINGERPRINT KEY.pem; do
+for field in NAME REPO FINGERPRINT KEY.pem CHANNEL; do
     "$bb" cp "$preview/$field" "$work/$field" || exit 6
 done
 "$bb" mv "$work" "$sources/$id" || exit 6

@@ -44,7 +44,7 @@ def store_layout(package, actions, catalog, repository_actions):
               918: "Install", 919: "Update", 920: "Delete", 924: "Description", 928: "No description available"}
     for mid, tid in ((912, 915), (913, 916), (914, 917), (921, 918), (922, 919), (923, 920), (925, 924)):
         ET.SubElement(ET.SubElement(models, "textIdModel", id=str(mid), textId=str(tid)), "synonyms")
-    for i, entry in enumerate(catalog):
+    for i, entry in enumerate(e for e in catalog if e["id"] != "android-auto"):
         mid = 4200 + i
         labels[mid] = entry["name"]
         ET.SubElement(ET.SubElement(models, "textIdModel", id=str(mid), textId=str(mid)), "synonyms")

@@ -6,10 +6,11 @@ tools=${0%/*}
 bb=/bin/busybox.nosuid
 ssl=/usr/bin/openssl
 op=$1 id=$2 repo=$3 expected=${4:-}
-case "$id" in ''|*[!a-z0-9-]*|android-auto) exit 5;; esac
+case "$id" in ''|*[!a-z0-9-]*) exit 5;; esac
 case "$repo" in *[!A-Za-z0-9_./-]*|*/*/*|./*|../*|*/.|*/..|/*|*/) exit 5;; */*) ;; *) exit 5;; esac
 case "${0##*/}" in
     store-native-user)
+        [ "$id" != android-auto ] || exit 7
         exec 8>/run/entry-store-source-lock
         "$bb" flock -s -n 8 || exit 6
         registry=/var/local/data/entry-store/sources/$id
@@ -17,10 +18,12 @@ case "${0##*/}" in
         [ -s "$tools/reserved-ids" ] || exit 5
         if [ "$op" != delete ] && "$bb" grep -Fxq -- "$id" "$tools/reserved-ids"; then exit 7; fi
         [ -f "$registry/REPO" ] && [ "$("$bb" cat "$registry/REPO")" = "$repo" ] || exit 7
+        channel_file="$registry/CHANNEL"
         key="$registry/KEY.pem"
         ;;
     store-native)
         [ ! -d "/var/local/data/entry-store/sources/$id" ] || exit 7
+        channel_file="$tools/channel-$id"
         key="$tools/native-key-$id.pem"
         ;;
     *) exit 5 ;;
@@ -41,7 +44,13 @@ exec 9>"$state/lock"
 "$bb" flock -n 9 || exit 6
 work=$("$bb" mktemp -d "$state/.work.XXXXXX")
 trap '"$bb" rm -rf "$work"' EXIT
-base="https://github.com/$repo/releases/latest/download"
+channel=latest
+if [ -f "$channel_file" ]; then channel=$("$bb" cat "$channel_file"); fi
+case "$channel" in
+    latest) base="https://github.com/$repo/releases/latest/download" ;;
+    entrynav2-store-v1) base="https://raw.githubusercontent.com/$repo/entrynav2-store-v1" ;;
+    *) exit 5 ;;
+esac
 fetch() { "$tools/aa-fetch" "$base/$1" "$2" || exit 4; }
 hash() { sum=$("$ssl" dgst -sha256 "$1") || exit 5; printf '%s\n' "${sum##* }"; }
 valid_file() {
@@ -68,7 +77,15 @@ if [ "$op" = description ]; then
     exit 0
 fi
 manifest=$work/store-package.manifest
-fetch store-package.manifest "$manifest"
+migrate=0
+if [ "$op" = check ] && [ "$channel" = latest ] && [ "${0##*/}" = store-native-user ]; then
+    candidate="https://raw.githubusercontent.com/$repo/entrynav2-store-v1"
+    if "$tools/aa-fetch" "$candidate/store-package.manifest" "$manifest"; then
+        base=$candidate
+        migrate=1
+    fi
+fi
+if [ "$migrate" = 0 ]; then fetch store-package.manifest "$manifest"; fi
 fetch store-package.manifest.sig "$work/signature"
 [ "$("$bb" wc -c < "$manifest")" -le 24576 ] || exit 5
 "$ssl" dgst -sha256 -verify "$key" -signature "$work/signature" "$manifest" >/dev/null || exit 5
@@ -103,6 +120,12 @@ END
     printf '%s\n' "$digest" > "$work/digest"
     for name in NOTES digest VERSION; do "$bb" mv "$work/$name" "$state/$name"; done
     installed=$("$tools/store-install" status "$id" "$repo") || exit 7
+    # Previously enrolled repositories adopt the new channel only after a full
+    # check with the same pinned key, package identity and target.
+    if [ "$migrate" = 1 ]; then
+        printf 'entrynav2-store-v1\n' > "$registry/.CHANNEL-next"
+        "$bb" mv "$registry/.CHANNEL-next" "$channel_file"
+    fi
     if [ -n "$installed" ]; then
         "$tools/store-install" compare "$version" "$installed" || exit $?
     fi

@@ -18,6 +18,9 @@
 #define BASE STORE_FS_ROOT "/opt/entry-store-apps"
 #define AA STORE_FS_ROOT "/opt/entry-store-aa"
 #define AA_SOURCE "Jiraiya43/EntryNav2-Android-Auto"
+#ifndef AA_NATIVE_SOURCE
+#define AA_NATIVE_SOURCE AA_SOURCE
+#endif
 #define PLUGINS STORE_FS_ROOT "/opt/hmi/data/ro/Plugins/"
 #define LOCK STORE_FS_ROOT "/run/entry-store-install.lock"
 typedef char Path[PATH_MAX];
@@ -206,7 +209,7 @@ static int read_active(char *version) {
 /* The original beta had two known slots and no owner file. Recognize only
    that layout, with both launch paths resolving through its active link. */
 static int legacy(const char *v) {
-    if (!aa || (strcmp(v, "1.0.0") && strcmp(v, "0.13.0-rc.23")) || absent(bin) || absent(plugin) ||
+    if (!aa || strcasecmp(source, AA_SOURCE) || (strcmp(v, "1.0.0") && strcmp(v, "0.13.0-rc.23")) || absent(bin) || absent(plugin) ||
         !absent(owner))
         return 0;
     DIR *d = opendir(root);
@@ -335,7 +338,7 @@ int main(int argc, char **argv) {
         return FAIL;
     aa = !strcmp(id, "android-auto");
     if (!strcasecmp(id, "EntryAad") || !strcasecmp(id, "MiniExtensions") ||
-        (aa && strcasecmp(source, AA_SOURCE)))
+        (aa && strcasecmp(source, AA_SOURCE) && strcasecmp(source, AA_NATIVE_SOURCE)))
         return FOREIGN;
     if (aa)
         strcpy(root, AA);

@@ -73,13 +73,15 @@ For Android Auto the adapter reads the stable tag, release body, and official ar
 
 ### Add a repository in iDrive
 
-Connect to Wi-Fi and open **Media/Radio → Apps → Repositories → Add repository**. Enter the GitHub repository as `owner/repository` using the controller and look it up. The Store reads the publisher details from the latest stable release. Compare the displayed SHA-256 public-key fingerprint with the one supplied independently by the publisher, then confirm trust.
+Connect to Wi-Fi and open **Media/Radio → Apps → Repositories → Add repository**. Enter the GitHub repository as `owner/repository` using the controller and look it up. The Store looks for the signed publisher details on the repository’s dedicated Store channel and supports older repositories that publish them with the latest stable release. Compare the displayed SHA-256 public-key fingerprint with the one supplied independently by the publisher, then confirm trust.
 
 Open the app under **Repositories** and select **Check for updates**. Select **Description** to read what the app does before installation. Use **Release notes**, **Install**, **Update**, and **Delete** as you would for a catalog app. The Store remembers the repository and its publisher key across restarts. Deleting the app works offline and leaves the repository available for reinstallation. Updates must verify against the saved key.
 
 ### Publish a native Store app
 
-A repository can integrate by publishing native v1 assets with its latest stable GitHub release. Place application binaries in `payload/bin/` and HMI plugin files in `payload/plugin/`. At least one of the directories must contain a file. The v1 format accepts regular files directly in those two directories, up to 64 files, 8 MiB each and 32 MiB total. App payloads target the supported ARM hard-float EntryEvo firmware. The HMI plugin directory uses the catalog app ID. Apps keep their persistent user data outside the versioned slot.
+Developers can declare their build outputs in `entrynav2-store.json` and use the Store GitHub Action to validate pull requests and publish signed packages. A failed build leaves the previous compatible package available in iDrive. See the [publisher manifest, workflow examples and compatibility rules](docs/publishing.md).
+
+For legacy repositories that attach native v1 assets to the latest stable GitHub release, the direct packaging command below is still supported. Place application binaries in `payload/bin/` and HMI plugin files in `payload/plugin/`. At least one of the directories must contain a file. The v1 format accepts regular files directly in those two directories, up to 64 files, 8 MiB each and 32 MiB total. App payloads target the supported ARM hard-float EntryEvo firmware. The HMI plugin directory uses the catalog app ID. Apps keep their persistent user data outside the versioned slot.
 
 ```sh
 python3 hu_store/app_package.py sample-reader example/sample-reader 1.0.0 \

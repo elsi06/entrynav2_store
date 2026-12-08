@@ -13,7 +13,7 @@ import re
 HERE = Path(__file__).resolve().parent
 
 
-def prepare_wifi_test(temp, emulator):
+def prepare_wifi_test(temp, emulator, hosts=()):
     """Create the two-radio WPA2 test network shared with the live release test."""
     from wlan_modules import stage
     from kernel_modules import VERSION
@@ -26,7 +26,7 @@ def prepare_wifi_test(temp, emulator):
     stage(temp, seed, work/"verified-radio-modules")
     subprocess.run([*arm_compiler(), HERE/"test_dns.c", "-o",seed/"test-dns"],check=True)
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","2",
-                    "-subj","/CN=api.github.com","-addext","subjectAltName=DNS:api.github.com,DNS:github.com",
+                    "-subj","/CN=api.github.com","-addext","subjectAltName=" + ",".join("DNS:" + h for h in ("api.github.com", "github.com", *hosts)),
                     "-keyout",seed/"lab.key","-out",seed/"lab.crt"],check=True,stderr=subprocess.DEVNULL)
     key = hashlib.pbkdf2_hmac("sha1", b"aaaaaaaa", b"StoreLab", 4096,32).hex()
     (seed/"zen").write_bytes(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nOK")
