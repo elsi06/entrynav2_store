@@ -77,7 +77,10 @@ def enroll():
     # Initial focus is Look up. Enter a, /, b, then return to Look up.
     return (f"test ! -e {SOURCE}\n" + PRESS + DOWN * 3 + PRESS + UP + PRESS + DOWN * 2 + PRESS +
             hmi(f"repository input={REPO}") + UP * 4 + PRESS + hmi("repository operation=discover result=0") +
-            f"test ! -e {SOURCE} && $BB cmp /run/entry-store-source-preview/FINGERPRINT /export/expected-fingerprint\n#screenshot\n" + PRESS + "#screenshot\n" + PRESS + hmi("repository operation=trust result=0") +
+            f"test ! -e {SOURCE} && $BB cmp /run/entry-store-source-preview/FINGERPRINT /export/expected-fingerprint\n" +
+            wait_for("/run/dlt-receive.log", "recording state 1002 for app") + "#screenshot\n" + PRESS +
+            wait_for("/run/dlt-receive.log", "recording state 1003 for app") + "#screenshot\n" + PRESS +
+            hmi("repository operation=trust result=0") +
             f'test "$(cat {SOURCE}/REPO)" = {REPO} && $BB cmp {SOURCE}/KEY.pem /export/expected-key.pem\n')
 
 
