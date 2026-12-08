@@ -1,0 +1,27 @@
+set +H
+for m in libarc4 ccm cmac cfg80211 mac80211 mac80211_hwsim; do $BB insmod /export/$m.ko || break; done
+iw dev | grep -q wlan1
+ip netns add storetest
+ip netns exec storetest sleep 500 >/tmp/store-sleep 2>&1 &
+nspid=$!; iw phy phy1 set netns "$nspid"
+ip netns exec storetest ip link set lo up
+ip netns exec storetest ip addr add 198.51.100.10/32 dev lo
+ip netns exec storetest /usr/sbin/hostapd -d /export/ap.conf >/export/ap.log 2>&1 </dev/null &
+#sleep 1
+ip netns exec storetest ip addr add 192.0.2.1/24 dev wlan1
+touch /tmp/store-leases && ip netns exec storetest udhcpd /export/dhcp.conf
+ip netns exec storetest /export/test-dns >/tmp/test-dns.log 2>&1 &
+cd /export
+ip netns exec storetest openssl s_server -accept 443 -cert /export/lab.crt -key /export/lab.key -HTTP >/export/tls.log 2>&1 </dev/null &
+ip route show default >/tmp/store-default-before
+w=/opt/mini-extensions/wifi.sh; "$w" scan && cat /run/mini-extensions/scan && grep -q StoreLab /run/mini-extensions/scan
+"$w" connect 53746f72654c6162 </export/psk || { cat /run/mini-extensions/message; false; }
+test -s /run/mini-extensions/lease && ip route get 198.51.100.10 from "$(cat /run/mini-extensions/lease)" | grep -q 'via 192.0.2.1 dev minihome'
+test "$(cat /run/mini-extensions/store-dns)" = 198.51.100.10
+if "$w" internet; then false; else grep -q "nicht erreichbar" /run/mini-extensions/message; fi
+mount --bind /export/lab.crt /opt/mini-extensions/store-ca.pem
+ip route show table 32182 && ip rule show
+"$w" internet && grep -q 'Heim-WLAN erreichbar' /run/mini-extensions/message
+"$w" off && test ! -e /sys/class/net/minihome && test ! -e /run/mini-extensions/store-source
+"$w" connect 53746f72654c6162 </dev/null && test -s /run/mini-extensions/lease
+"$w" off && ip route show default >/tmp/store-default-after && cmp /tmp/store-default-before /tmp/store-default-after && ! ip rule show | grep -q '^22182:'

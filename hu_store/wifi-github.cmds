@@ -1,0 +1,14 @@
+umount /opt/mini-extensions/store-ca.pem
+ip link set eth0 netns "$nspid"
+ip netns exec storetest ip addr add 10.0.2.15/24 dev eth0
+ip netns exec storetest ip link set eth0 up
+ip netns exec storetest ip route add default via 10.0.2.2 dev eth0
+ip netns exec storetest ip addr add 10.0.2.17/28 dev wlan1
+ip netns exec storetest sh -c 'echo 1 >/proc/sys/net/ipv4/ip_forward && echo 1 >/proc/sys/net/ipv4/conf/eth0/proxy_arp'
+kill "$(cat /tmp/store-dhcp.pid)"
+sed 's/192\.0\.2\.20/10.0.2.20/;s/192\.0\.2\.21/10.0.2.21/;s/192\.0\.2\.1/10.0.2.17/;s/255\.255\.255\.0/255.255.255.240/;s/198\.51\.100\.10/10.0.2.3/' /export/dhcp.conf >/tmp/public-dhcp.conf
+: >/tmp/store-leases
+ip netns exec storetest udhcpd /tmp/public-dhcp.conf
+"$w" connect 53746f72654c6162 </dev/null && test "$(cat /run/mini-extensions/store-dns)" = 10.0.2.3
+"$w" internet && grep -q 'Heim-WLAN erreichbar' /run/mini-extensions/message
+"$w" off

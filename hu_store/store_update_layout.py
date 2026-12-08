@@ -1,0 +1,62 @@
+"""Add Store settings to the native Apps menu."""
+import xml.etree.ElementTree as ET
+import zipfile
+
+
+def extend(package, actions):
+    path = package / "MiniExtensions.xml"
+    tree = ET.parse(path)
+    app = tree.find("pluginApp")
+    labels = {
+        930: ("Store-Einstellungen", "Store settings"),
+        931: ("Store aktualisieren", "Update store"),
+        932: ("Nach Updates suchen", "Check for updates"),
+        933: ("Update wird geprüft …", "Checking update …"),
+        934: ("Bereit für den nächsten HMI-Start", "Ready for next HMI start"),
+        935: ("Store ist aktuell", "Store is up to date"),
+        936: ("Update fehlgeschlagen", "Update failed"),
+        937: ("Update verfügbar", "Update available"),
+        938: ("", ""),
+        963: ("Versionshinweise", "Release notes"),
+        964: ("Keine Versionshinweise verfügbar", "No release notes available"),
+        965: ("Weiterblättern", "Next page"),
+        966: ("Zurückblättern", "Previous page"),
+    }
+    for model_id, text_id in ((940, 930), (941, 931), (942, 932), (945, 938), (946, 963), (974, 938), (975, 965), (976, 966)):
+        model = ET.SubElement(app.find("models"), "textIdModel", id=str(model_id), textId=str(text_id))
+        ET.SubElement(model, "synonyms")
+    for model_id in (943, 944, 970, 971, 972, 973):
+        ET.SubElement(app.find("models"), "raDataModel", id=str(model_id))
+    for action_id in (950, 951, 952, 953, 960, 961):
+        ET.SubElement(app.find("actions"), "raAction", id=str(action_id))
+    home = app.find('./hmiStates/hmiState[@id="10"]/components')
+    ET.SubElement(home, "button", id="2940", model="940", action="950")
+    ET.SubElement(app.find("events"), "focusEvent", id="6950", target="95")
+    panel = ET.SubElement(app.find("hmiStates"), "hmiState", id="95", text="Store", textModel="940")
+    controls = ET.SubElement(panel, "components")
+    for i, model in enumerate((943, 944, 945)):
+        ET.SubElement(controls, "label", id=str(2941+i), model=str(model))
+    ET.SubElement(controls, "button", id="2944", model="941", action="951")
+    ET.SubElement(controls, "button", id="2945", model="942", action="952")
+    ET.SubElement(controls, "button", id="2946", model="946", action="953")
+    ET.SubElement(app.find("events"), "focusEvent", id="6960", target="96")
+    reader = ET.SubElement(app.find("hmiStates"), "hmiState", id="96", text="Versionshinweise", textModel="946")
+    body = ET.SubElement(reader, "components")
+    for model in (970, 971, 972, 973, 974):
+        ET.SubElement(body, "label", id=str(2000+model), model=str(model))
+    ET.SubElement(body, "button", id="2975", model="975", action="960")
+    ET.SubElement(body, "button", id="2976", model="976", action="961")
+    ids = [node.get("id") for node in app.iter() if "id" in node.attrib]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Overlapping Store settings IDs")
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+    path = package / "MiniExtensions_ALL_Texts.zip"
+    with zipfile.ZipFile(path) as catalog:
+        originals = {name: catalog.read(name) for name in catalog.namelist()}
+    with zipfile.ZipFile(path, "w") as catalog:
+        for name, data in originals.items():
+            language = 0 if name == "de.txt" else 1
+            extra = "".join(f"{key}={values[language]}\n" for key, values in labels.items())
+            catalog.writestr(name, data.rstrip(b"\n") + b"\n" + extra.encode())
+    with actions.open("a") as stream:
+        stream.write("    ::registerStoreUpdate(app);\n")

@@ -1,0 +1,199 @@
+#!/bin/sh
+# Stable bootstrap outside both updatable slots, for the EntryEvo lab image.
+set -eu
+root=/opt/entry-store
+bb=/bin/busybox.nosuid
+openssl=/usr/bin/openssl
+real=/opt/hmi/bin/store-original/HmiMain3D
+slots=$root/slots
+files="VERSION libMiniExtensions.so MiniExtensions.manifest MiniExtensions.xml MiniExtensions_ALL_Texts.zip MiniExtensions_ALL_Images.zip LICENSE.md NOTICE"
+
+log() { printf '%s\n' "$*" >>/run/entry-store-boot.log; }
+
+current_slot() {
+    case "$("$bb" readlink "$root/current")" in
+        slots/A) echo A ;;
+        slots/B) echo B ;;
+        *) return 1 ;;
+    esac
+}
+
+# A record contains the prior good slot followed by its staged replacement.
+read_record() {
+    read -r prior candidate < "$1" || return 1
+    case "$prior:$candidate" in A:B|B:A) return 0 ;; *) return 1 ;; esac
+}
+
+stop_candidate() {
+    if kill -0 "$child" 2>/dev/null; then
+        kill "$child" 2>/dev/null || :
+        for step in 1 2 3 4 5; do
+            kill -0 "$child" 2>/dev/null || break
+            "$bb" sleep 1
+        done
+        kill -KILL "$child" 2>/dev/null || :
+    fi
+    wait "$child" 2>/dev/null || :
+}
+
+rollback() {
+    "$root/store-switch" "$prior"
+    "$bb" rm -f "$root/trial"
+    "$bb" sync
+    log "rollback $("$bb" cat "$slots/$prior/VERSION")"
+}
+
+boot() {
+    # An interrupted trial is never promoted on the following boot.
+    if [ -f "$root/trial" ]; then
+        read_record "$root/trial" && rollback
+        exec "$real" "$@"
+    fi
+    [ -f "$root/pending" ] || exec "$real" "$@"
+    read_record "$root/pending" || exec "$real" "$@"
+    [ "$(current_slot)" = "$prior" ] || exec "$real" "$@"
+    "$bb" mv "$root/pending" "$root/trial"
+    "$bb" sync
+    if ! "$root/store-switch" "$candidate"; then
+        rollback
+        exec "$real" "$@"
+    fi
+    log "trial $("$bb" cat "$slots/$candidate/VERSION")"
+    dlt=/run/dlt-receive.log
+    offset=0
+    if [ -f "$dlt" ]; then offset=$("$bb" wc -c < "$dlt"); fi
+    "$real" "$@" &
+    child=$!
+    trap 'stop_candidate; exit 143' TERM INT
+    # Require a fresh OEM integration result AND the matching mapped binary.
+    # The receiver is started before the HMI by the emulator.
+    rounds=0
+    while [ "$rounds" -lt 150 ] && kill -0 "$child" 2>/dev/null; do
+        if "$bb" grep -Fq "$slots/$candidate/libMiniExtensions.so" "/proc/$child/maps" 2>/dev/null &&
+           "$bb" tail -c "+$((offset+1))" "$dlt" 2>/dev/null |
+           "$bb" grep -E "integratePluginApplication\(UUID: 'MiniExtensions', Name: 'MiniExtensions', Id: [0-9]+\) finished, bSuccessful: true" >/dev/null; then
+            "$bb" sleep 2
+            kill -0 "$child" 2>/dev/null || break
+            "$bb" rm -f "$root/trial"
+            "$bb" sync
+            log "confirmed $("$bb" cat "$slots/$candidate/VERSION")"
+            wait "$child"
+            exit $?
+        fi
+        rounds=$((rounds+1))
+        "$bb" sleep 1
+    done
+    stop_candidate
+    trap - TERM INT
+    rollback
+    exec "$real" "$@"
+}
+
+fetch() {
+    "$root/store-fetch" "$1" "$work/$1"
+    [ -f "$work/$1" ] && [ ! -L "$work/$1" ]
+}
+
+check_file() {
+    # This list is signed, but filenames still must match this bootstrap ABI.
+    name=$1
+    digest=$("$bb" awk -v n="$name" '$2 == n && NF == 2 {print $1}' "$work/MANIFEST")
+    case "$digest" in ''|*[!0-9a-f]*) return 1 ;; esac
+    [ "${#digest}" -eq 64 ] || return 1
+    sum=$("$openssl" dgst -sha256 "$work/$name") || return 1
+    [ "${sum##* }" = "$digest" ]
+}
+
+validate_notes() {
+    note_size=$("$bb" wc -c < "$work/RELEASE_NOTES.txt")
+    [ "$note_size" -gt 0 ] && [ "$note_size" -le 8192 ] || return 1
+    # This firmware has no iconv. Validate scalar UTF-8, rejecting overlong
+    # sequences, surrogates and controls other than tab and LF.
+    "$bb" od -b -v "$work/RELEASE_NOTES.txt" | "$bb" awk '
+      {for(i=2;i<=NF;i++){
+        b=64*substr($i,1,1)+8*substr($i,2,1)+substr($i,3,1)
+        if(left){if(b<lo || b>hi)bad=1; left--; lo=128; hi=191; continue}
+        if(b==9 || b==10 || b==32)continue
+        content=1; lo=128; hi=191
+        if(b>=33 && b<=126)continue
+        if(b>=194 && b<=223){left=1;if(b==194)lo=160}
+        else if(b>=224 && b<=239){left=2;if(b==224)lo=160;if(b==237)hi=159}
+        else if(b>=240 && b<=244){left=3;if(b==240)lo=144;if(b==244)hi=143}
+        else bad=1
+      }}
+      END{exit (bad || left || !content)}'
+}
+
+update() {
+    operation=$1
+    umask 077
+    exec 9>/run/entry-store-update.lock
+    "$bb" flock -n 9 || exit 1
+    # The UI compares the notes generation (line one) with the offered version.
+    # Clear both on each refresh so failed or withdrawn metadata cannot linger.
+    "$bb" rm -f /run/entry-store-available /run/entry-store-notes
+    work=$("$bb" mktemp -d "$root/.fetch.XXXXXX")
+    trap '"$bb" rm -rf "$work"' EXIT
+    fetch MANIFEST
+    fetch MANIFEST.sig
+    "$openssl" dgst -sha256 -verify "$root/release.pem" -signature "$work/MANIFEST.sig" "$work/MANIFEST" >/dev/null
+    "$bb" awk -v names="$files" 'BEGIN {n=split(names,a," ");for(i=1;i<=n;i++)allowed[a[i]]=1}
+        NF!=2 || length($1)!=64 || $1~/[^a-f0-9]/ || (!($2 in allowed) && $2!="RELEASE_NOTES.txt") {bad=1}
+        {if(seen[$2]++)bad=1}
+        END{for (name in allowed)if(!seen[name])bad=1;exit bad}' "$work/MANIFEST"
+    fetch VERSION
+    check_file VERSION
+    [ "$("$bb" awk 'END{print NR}' "$work/VERSION")" = 1 ]
+    version=$("$bb" cat "$work/VERSION")
+    printf '%s\n' "$version" | "$bb" grep -Eq '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'
+    [ "$("$bb" wc -c < "$work/VERSION")" -eq "$((${#version}+1))" ]
+    if "$bb" awk '$2=="RELEASE_NOTES.txt"{found=1} END{exit !found}' "$work/MANIFEST"; then
+        fetch RELEASE_NOTES.txt
+        check_file RELEASE_NOTES.txt
+        validate_notes
+    fi
+    {
+        printf '%s\n' "$version"
+        if [ -f "$work/RELEASE_NOTES.txt" ]; then "$bb" cat "$work/RELEASE_NOTES.txt"; fi
+    } > /run/entry-store-notes.new
+    "$bb" mv -f /run/entry-store-notes.new /run/entry-store-notes
+    printf '%s\n' "$version" > /run/entry-store-available.new
+    "$bb" mv -f /run/entry-store-available.new /run/entry-store-available
+
+    prior=$(current_slot)
+    installed=$("$bb" cat "$slots/$prior/VERSION")
+    "$bb" awk -v n="$version" -v old="$installed" 'BEGIN {
+        split(n,a,"[.]"); split(old,b,"[.]");
+        for(i=1;i<=3;i++){if(a[i]+0>b[i]+0)exit 0; if(a[i]+0<b[i]+0)exit 1}
+        exit 1
+    }' || exit 2
+    [ "$operation" = stage ] || return 0
+    [ ! -e "$root/trial" ]
+    case "$prior" in A) candidate=B ;; B) candidate=A ;; esac
+    if [ -e "$root/pending" ]; then
+        # Never overwrite a slot which is already scheduled for boot.
+        read_record "$root/pending"
+        [ "$("$bb" cat "$slots/$candidate/VERSION")" = "$version" ]
+        return
+    fi
+    for name in $files; do
+        if [ "$name" != VERSION ]; then fetch "$name"; fi
+        check_file "$name"
+        "$bb" chmod 644 "$work/$name"
+    done
+    "$bb" chmod 755 "$work" "$work/libMiniExtensions.so"
+    "$bb" rm -f "$work/MANIFEST" "$work/MANIFEST.sig" "$work/RELEASE_NOTES.txt"
+    # Only the inactive slot may be replaced; pending is the final commit.
+    "$bb" rm -rf "$slots/$candidate"
+    "$bb" mv "$work" "$slots/$candidate"
+    "$bb" sync
+    printf '%s %s\n' "$prior" "$candidate" > "$root/.pending-next"
+    "$bb" mv "$root/.pending-next" "$root/pending"
+    "$bb" sync
+}
+
+case "${1:-}" in
+    boot) shift; boot "$@" ;;
+    stage|check) update "$1" ;;
+    *) exit 1 ;;
+esac
