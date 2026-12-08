@@ -1,0 +1,3 @@
+Erste öffentliche Emulator-Beta.
+Heim-WLAN lässt sich mit iDrive einrichten. Android Auto kann installiert, aktualisiert und gelöscht werden.
+Die Store-Einstellungen zeigen neue Beta-Versionen und ihre Versionshinweise an. Ein fehlerhafter Store-Start stellt die vorherige Version wieder her.

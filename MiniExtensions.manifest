@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='utf-8'?>
+<plugin>
+	<name>MiniExtensions</name>
+	<type>App</type>
+	<file>{pluginDir}/MiniExtensions</file>
+	<config>
+		<autoStart>yes</autoStart>
+		<dependencies>
+			<pluginAppConnector>
+				<type>Etch</type>
+				<id>212</id>
+				<asyncCallbacks>yes</asyncCallbacks>
+			</pluginAppConnector>
+		</dependencies>
+		<parameters>
+			<DescFile>{pluginDir}/MiniExtensions.xml</DescFile>
+			<TextDBFile>{pluginDir}/MiniExtensions_ALL_Texts.zip</TextDBFile>
+			<ImageDBFile>{pluginDir}/MiniExtensions_ALL_Images.zip</ImageDBFile>
+		</parameters>
+	</config>
+</plugin>
