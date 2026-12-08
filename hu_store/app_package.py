@@ -16,12 +16,18 @@ DISPLAY_NAME = r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,39}"
 MANIFEST = "store-package.manifest"
 TARGET = "entryevo-002.176.001-armhf"
 
+AA_REPOSITORIES = {"elsi06/entrynav2-android-auto", "jiraiya43/entrynav2-android-auto"}
+AA_FILES = {"bin/aa-supervisor", "bin/entry-aad", "plugin/libEntryAad.so", "plugin/EntryAad.manifest",
+            "plugin/EntryAad.xml", "plugin/EntryAad_ALL_Images.zip", "plugin/EntryAad_ALL_Texts.zip"}
+
 
 def validate_source(app_id, repository):
-    if not re.fullmatch(APP_ID, app_id) or app_id in {"android-auto", "entryaad", "miniextensions"}:
+    if not re.fullmatch(APP_ID, app_id) or app_id in {"entryaad", "miniextensions"}:
         raise ValueError("Choose a distinct lowercase app ID")
     if not re.fullmatch(REPOSITORY, repository) or any(p in (".", "..") for p in repository.split("/")):
         raise ValueError("Expected a GitHub owner/repository name")
+    if app_id == "android-auto" and repository.casefold() not in AA_REPOSITORIES:
+        raise ValueError("Android Auto requires a curated publisher repository")
 
 
 def package(app_id, repository, version, payload, output, key, notes=None, name=None, description=None):
@@ -39,6 +45,7 @@ def package(app_id, repository, version, payload, output, key, notes=None, name=
         rows = ["entrynav2-store-package 1", f"app {app_id}", f"source {repository}",
                 f"target {TARGET}", f"version {version}"]
         total = 0
+        destinations = set()
         for group in sorted(payload.iterdir()):
             if group.name not in ("bin", "plugin") or group.is_symlink() or not group.is_dir():
                 raise ValueError(f"Unexpected payload directory: {group.name}")
@@ -49,10 +56,13 @@ def package(app_id, repository, version, payload, output, key, notes=None, name=
                 total += size
                 if not 0 < size <= 8 * 1024 * 1024 or total > 32 * 1024 * 1024 or len(rows) >= 69:
                     raise ValueError("Package exceeds v1 file count or size limits")
+                destinations.add(f"{group.name}/{f.name}")
                 dest = assets / (group.name + "--" + f.name)
                 shutil.copyfile(f, dest)
                 mode = "0755" if group.name == "bin" or f.name.endswith(".so") else "0644"
                 rows.append(f"file {mode} {size} {hashlib.sha256(dest.read_bytes()).hexdigest()} {group.name}/{f.name}")
+        if app_id == "android-auto" and destinations != AA_FILES:
+            raise ValueError("Android Auto requires its two binaries and five EntryAad plugin files")
         if len(rows) == 5:
             raise ValueError("Empty payload")
         if notes:
