@@ -15,7 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path, help="new emulator image path")
     parser.add_argument("fixtures", type=Path, help="new directory for the signed good/ and bad/ assets")
-    parser.add_argument("--android-auto-cache", type=Path, required=True)
+    parser.add_argument("--android-auto-cache", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--emulator", type=Path, default=HERE.parents[1] / "EntryEvo-Emulator")
     args = parser.parse_args()
     if args.image.exists() or args.fixtures.exists():
@@ -29,7 +29,7 @@ def main():
         subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072",
                         "-out", key], stderr=subprocess.DEVNULL, check=True)
         subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-out", pem], check=True)
-        subprocess.run([sys.executable, HERE / "build_image.py", disk, "--android-auto-cache", args.android_auto_cache,
+        subprocess.run([sys.executable, HERE / "build_image.py", disk,
                         "--emulator", args.emulator, "--store-public-key", pem, "--store-version", "1.0.0",
                         "--store-release-url", "file:///export/store-release", "--export-store-plugin", plugin],
                        check=True)

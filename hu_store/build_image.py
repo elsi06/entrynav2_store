@@ -9,6 +9,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
+import app_catalog
 from store_release import version_number
 from store_update_layout import extend
 
@@ -20,7 +21,7 @@ HMI = "/opt/hmi/bin/HmiMain3D"
 ORIGINAL_HMI = "/opt/hmi/bin/store-original/HmiMain3D"
 
 
-def store_layout(package, actions):
+def store_layout(package, actions, catalog):
     """Combine the offline Wi-Fi settings and Android Auto manager."""
     xml = package / f"{NAME}.xml"
     tree = ET.parse(xml)
@@ -33,17 +34,30 @@ def store_layout(package, actions):
     ET.SubElement(wifi, "button", id="2901", model="811", action="806")
     ET.SubElement(app.find("actions"), "raAction", id="806")
     ET.SubElement(ET.SubElement(app.find("models"), "textIdModel", id="811", textId="811"), "synonyms")
-    ET.SubElement(home.find("components"), "button", id="2910", model="910", action="900")
-    for mid, tid in ((910, 915), (911, 919), (912, 916), (913, 917), (914, 918), (925, 924)):
-        ET.SubElement(ET.SubElement(app.find("models"), "textIdModel", id=str(mid), textId=str(tid)), "synonyms")
+    home_controls = home.find("components")
+    ET.SubElement(home_controls, "button", id="2910", model="912", action="900")
+    models = app.find("models")
+    for mid in (910, 911, 926, 927):
+        ET.SubElement(models, "raDataModel", id=str(mid))
+    labels = {915: "Android Auto", 916: "Check for updates", 917: "Release notes",
+              918: "Install", 919: "Update", 920: "Delete"}
+    for mid, tid in ((912, 915), (913, 916), (914, 917), (921, 918), (922, 919), (923, 920)):
+        ET.SubElement(ET.SubElement(models, "textIdModel", id=str(mid), textId=str(tid)), "synonyms")
+    for i, entry in enumerate(catalog):
+        mid = 4200 + i
+        labels[mid] = entry["name"]
+        ET.SubElement(ET.SubElement(models, "textIdModel", id=str(mid), textId=str(mid)), "synonyms")
+        ET.SubElement(app.find("actions"), "raAction", id=str(4000+i))
+        ET.SubElement(home_controls, "button", id=str(4400+i), model=str(mid), action=str(4000+i))
     ET.SubElement(app.find("events"), "focusEvent", id="6900", target="90")
-    panel = ET.SubElement(app.find("hmiStates"), "hmiState", id="90", text="Android Auto", textModel="910")
+    panel = ET.SubElement(app.find("hmiStates"), "hmiState", id="90", text="App", textModel="926")
     controls = ET.SubElement(panel, "components")
-    ET.SubElement(controls, "label", id="2911", model="911")
-    for i, model in enumerate((None, 912, 913, 914, 925)):
-        ET.SubElement(app.find("actions"), "raAction", id=str(900+i))
-        if model:
-            ET.SubElement(controls, "button", id=str(2911+i), model=str(model), action=str(900+i))
+    for i, mid in enumerate((910, 911, 927)):
+        ET.SubElement(controls, "label", id=str(2911+i), model=str(mid))
+    for action in range(900, 906):
+        ET.SubElement(app.find("actions"), "raAction", id=str(action))
+    for i, (mid, action) in enumerate(((913,905),(914,904),(921,901),(922,902),(923,903))):
+        ET.SubElement(controls, "button", id=str(2914+i), model=str(mid), action=str(action))
     ids = [element.attrib["id"] for element in app.iter() if "id" in element.attrib]
     if len(ids) != len(set(ids)):
         raise ValueError("Overlapping RHMI object IDs")
@@ -54,13 +68,8 @@ def store_layout(package, actions):
     with zipfile.ZipFile(texts, "w") as catalog:
         for locale, lines in locales.items():
             german = locale == "de.txt"
-            labels = ("Android Auto", "Installieren", "Aktualisieren", "Löschen", "Verfügbar",
-                      "0.13.0-rc.23 installiert", "1.0.0 installiert", "Aktion fehlgeschlagen",
-                      "Extern installiert", "Versionshinweise") if german else (
-                      "Android Auto", "Install", "Update", "Delete", "Available", "0.13.0-rc.23 installed",
-                      "1.0.0 installed", "Action failed", "Managed outside the store", "Release notes")
             lines = ["3=Apps" if line.startswith("3=") else line for line in lines]
-            lines.extend(f"{i}={label}" for i, label in enumerate(labels, 915))
+            lines.extend(f"{i}={label}" for i, label in labels.items())
             lines.append("811=Internet prüfen" if german else "811=Check internet")
             catalog.writestr(locale, "\n".join(lines) + "\n")
     # The include is compiled inside the WLAN plugin's action registration.
@@ -74,10 +83,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--emulator", type=Path, default=HERE.parents[1] / "EntryEvo-Emulator")
     parser.add_argument("--base", type=Path)
-    parser.add_argument("--android-auto-cache", type=Path, required=True, help="two official signed tar files for the emulator lifecycle test")
+    parser.add_argument("--android-auto-cache", type=Path, help=argparse.SUPPRESS)  # Accepted by older build scripts.
+    parser.add_argument("--app-catalog", type=Path, help="JSON list of native app IDs, names, repositories and public key paths")
     parser.add_argument("--store-public-key", type=Path, default=HERE / "store-release-key.pem",
                         help="public RSA release key in PEM format (defaults to the bundled publisher key)")
-    parser.add_argument("--store-version", default="0.1.0", type=version_number)
+    parser.add_argument("--store-version", default="0.1.1", type=version_number)
     parser.add_argument("--store-release-url", default="https://raw.githubusercontent.com/elsi06/entrynav2_store/beta-channel",
                         help="GitHub beta-channel or latest release asset base URL, or file:///export/... for emulator tests")
     parser.add_argument("--export-store-plugin", type=Path, help="new directory for signing the built plugin")
@@ -105,14 +115,16 @@ def main():
         sys.path.insert(0, str(HERE.parent))
         from tools.mini_extensions import build as wifi_builder
         kit = tmp / "kit"
-        from aa_release import stage as stage_android_auto
-        stage_android_auto(args.android_auto_cache, tmp / "aa-cache", tmp / "aa_files.inc")
-        sources = ["-include", str(HERE / "aa_menu.hpp"), "-include", str(HERE / "store_update_menu.hpp"),
-                   "-I", tmp, HERE / "aa_menu.cpp", HERE / "store_update_menu.cpp", HERE / "release_notes.cpp"]
-        wifi_builder.build(emulator, kit, extend_layout=store_layout, extra_sources=sources)
+        sys.path.insert(0, str(emulator / "android_auto"))
         from build import arm_compiler
+        catalog = app_catalog.load(args.app_catalog)
+        app_catalog.build(tmp, arm_compiler(), catalog)
+        sources = ["-include", str(HERE / "aa_menu.hpp"), "-include", str(HERE / "store_update_menu.hpp"),
+                   "-I", tmp, HERE / "aa_menu.cpp", HERE / "store_update_menu.cpp", HERE / "release_notes.cpp", HERE / "app_payload.cpp"]
+        wifi_builder.build(emulator, kit, extend_layout=lambda pkg, actions: store_layout(pkg, actions, catalog), extra_sources=sources)
+        with (kit / NAME / "NOTICE").open("a") as notice:
+            notice.write("\ncJSON v1.7.19\n" + (HERE / "vendor/LICENSE-cJSON").read_text())
         helpers = kit / "mini-extensions"
-        (tmp / "aa-cache").rename(helpers / "aa-cache")
         ca = args.ca_bundle.read_bytes()
         if b"-----BEGIN CERTIFICATE-----" not in ca or b"PRIVATE KEY" in ca:
             raise ValueError("Expected a public CA certificate bundle")

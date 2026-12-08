@@ -94,11 +94,19 @@ static int https_host(const char *url, char *host, size_t capacity) {
     return 1;
 }
 
+static int github_host(const char *host) {
+    const char suffix[] = ".githubusercontent.com";
+    size_t length = strlen(host);
+    return !strcmp(host, "github.com") || !strcmp(host, "api.github.com") ||
+           (length > sizeof(suffix) - 1 && !strcmp(host + length - (sizeof(suffix)-1), suffix));
+}
+
 // Resolve every redirect through the home WLAN, including GitHub's release asset host.
-static int fetch_https(char *url, size_t capacity, const char *output) {
+static int fetch_https(char *url, size_t capacity, const char *output, int github_only) {
     for (int redirect = 0; redirect < 8; ++redirect) {
         char host[254], source[INET_ADDRSTRLEN], mapping[300], reply[8192];
-        if (!https_host(url, host, sizeof(host)) || !mapping_for(host, source, mapping, sizeof(mapping))) return 0;
+        if (!https_host(url, host, sizeof(host)) || (github_only && !github_host(host)) ||
+            !mapping_for(host, source, mapping, sizeof(mapping))) return 0;
         int channel[2];
         if (pipe(channel)) return 0;
         pid_t child = fork();
@@ -107,7 +115,8 @@ static int fetch_https(char *url, size_t capacity, const char *output) {
             if (setrlimit(RLIMIT_FSIZE, &limit) || dup2(channel[1], STDOUT_FILENO) < 0) _exit(1);
             close(channel[0]);
             close(channel[1]);
-            execl("/usr/bin/curl", "curl", "-q", "--interface", source, "--noproxy", "*", "--resolve", mapping,
+            execl("/usr/bin/curl", "curl", "-q", "--user-agent", "EntryNav2-Store",
+                  "--interface", source, "--noproxy", "*", "--resolve", mapping,
                   "--cacert", "/opt/mini-extensions/store-ca.pem", "--silent", "--fail", "--max-time", "45",
                   "--output", output, "--write-out", "%{http_code}\n%{redirect_url}", url, (char *)0);
             _exit(1);
@@ -135,7 +144,16 @@ static int fetch_https(char *url, size_t capacity, const char *output) {
 
 int main(int argc, char **argv) {
     const char *program = strrchr(argv[0], '/');
-    if (!strcmp(program ? program+1 : argv[0], "store-fetch")) {
+    const char *name = program ? program + 1 : argv[0];
+    if (!strcmp(name, "aa-fetch")) {
+        char url[8192];
+        if (argc != 3 || strlen(argv[1]) >= sizeof(url)) return 1;
+        strcpy(url, argv[1]);
+        if (fetch_https(url, sizeof(url), argv[2], 1)) return 0;
+        unlink(argv[2]);
+        return 1;
+    }
+    if (!strcmp(name, "store-fetch")) {
         if (argc != 3 || !valid_asset(argv[1])) return 1;
         char url[8192];
         FILE *file = fopen("/opt/entry-store/release-url", "r");
@@ -153,7 +171,7 @@ int main(int argc, char **argv) {
             return 1;
         }
 #endif
-        if (fetch_https(url, sizeof(url), argv[2])) return 0;
+        if (fetch_https(url, sizeof(url), argv[2], 0)) return 0;
         unlink(argv[2]);
         return 1;
     }

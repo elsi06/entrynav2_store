@@ -1,0 +1,88 @@
+#!/bin/sh
+# Verify the native release format, then hand its payload to the shared installer.
+set -eu
+umask 077
+tools=${0%/*}
+bb=/bin/busybox.nosuid
+ssl=/usr/bin/openssl
+op=$1 id=$2 repo=$3 expected=${4:-}
+case "$id" in ''|*[!a-z0-9-]*|android-auto) exit 5;; esac
+case "$repo" in *[!A-Za-z0-9_./-]*|*/*/*|./*|../*|*/.|*/..|/*|*/) exit 5;; */*) ;; *) exit 5;; esac
+key="$tools/native-key-$id.pem"
+[ -f "$key" ] || exit 5
+case "$op" in
+    delete)
+        result=0
+        "$tools/store-install" delete "$id" "$repo" || result=$?
+        case "$result" in 0) exit 0;; 3) exit 7;; *) exit 6;; esac
+        ;;
+    check|install|update) ;;
+    *) exit 1;;
+esac
+state=/run/entry-store-app-offers/$id
+"$bb" mkdir -p "$state"
+exec 9>"$state/lock"
+"$bb" flock -n 9 || exit 6
+work=$("$bb" mktemp -d "$state/.work.XXXXXX")
+trap '"$bb" rm -rf "$work"' EXIT
+base="https://github.com/$repo/releases/latest/download"
+fetch() { "$tools/aa-fetch" "$base/$1" "$2" || exit 4; }
+hash() { sum=$("$ssl" dgst -sha256 "$1") || exit 5; printf '%s\n' "${sum##* }"; }
+valid_file() {
+    [ "$("$bb" wc -c < "$1")" -eq "$2" ] && [ "$(hash "$1")" = "$3" ] || exit 5
+}
+manifest=$work/store-package.manifest
+fetch store-package.manifest "$manifest"
+fetch store-package.manifest.sig "$work/signature"
+[ "$("$bb" wc -c < "$manifest")" -le 24576 ] || exit 5
+"$ssl" dgst -sha256 -verify "$key" -signature "$work/signature" "$manifest" >/dev/null || exit 5
+"$bb" awk -v id="$id" -v repo="$repo" '
+    NR==1 {if ($0!="entrynav2-store-package 1")bad=1;next}
+    NR==2 {if ($0!="app "id)bad=1;next}
+    NR==3 {if ($0!="source "repo)bad=1;next}
+    NR==4 {if ($0!="target entryevo-002.176.001-armhf")bad=1;next}
+    NR==5 {if (NF!=2 || $1!="version" || split($2,v,"[.]")!=3)bad=1
+           for(i=1;i<=3;i++)if(v[i]!~/^(0|[1-9][0-9]*)$/ || length(v[i])>6)bad=1;next}
+    $1=="notes" {if (++notes>1 || NF!=3 || $2!~/^[1-9][0-9]*$/ || $2>8192 ||
+                    length($3)!=64 || $3~/[^0-9a-f]/)bad=1;next}
+    {if (NF!=5 || $1!="file" || $3!~/^[1-9][0-9]*$/ || $3+0>8388608 ||
+         length($4)!=64 || $4~/[^0-9a-f]/ || split($5,p,"/")!=2 ||
+         (p[1]!="bin" && p[1]!="plugin") || p[2]!~/^[A-Za-z0-9][A-Za-z0-9._-]*$/ ||
+         length(p[2])>96 || seen[$5]++ || $2!=((p[1]=="bin" || p[2]~/[.]so$/)?"0755":"0644"))bad=1
+     count++; total+=$3}
+    END{exit (bad || !count || count>64 || total>33554432)}' "$manifest" || exit 5
+version=$("$bb" awk 'NR==5{print $2}' "$manifest")
+digest=$(hash "$manifest")
+if [ "$op" = check ]; then
+    printf '%s\n' "$version" > "$work/NOTES"
+    if "$bb" grep -q '^notes ' "$manifest"; then
+        read -r kind size checksum <<END
+$("$bb" grep '^notes ' "$manifest")
+END
+        fetch RELEASE_NOTES.txt "$work/notes.txt"
+        valid_file "$work/notes.txt" "$size" "$checksum"
+        "$bb" cat "$work/notes.txt" >> "$work/NOTES"
+    fi
+    printf '%s\n' "$version" > "$work/VERSION"
+    printf '%s\n' "$digest" > "$work/digest"
+    for name in NOTES digest VERSION; do "$bb" mv "$work/$name" "$state/$name"; done
+    installed=$("$tools/store-install" status "$id" "$repo") || exit 7
+    if [ -n "$installed" ]; then
+        "$tools/store-install" compare "$version" "$installed" || exit $?
+    fi
+    exit 0
+fi
+[ "$expected" = "$version" ] && [ -r "$state/digest" ] && [ "$("$bb" cat "$state/digest")" = "$digest" ] || exit 3
+payload=$work/payload
+"$bb" mkdir -p "$payload"
+while read -r kind mode size checksum path; do
+    [ "$kind" = file ] || continue
+    group=${path%/*}
+    "$bb" mkdir -p "$payload/$group"
+    fetch "$group--${path##*/}" "$payload/$path"
+    valid_file "$payload/$path" "$size" "$checksum"
+    "$bb" chmod "$mode" "$payload/$path"
+done < "$manifest"
+result=0
+"$tools/store-install" "$op" "$id" "$repo" "$version" "$payload" || result=$?
+case "$result" in 0|2) exit "$result";; 3) exit 7;; *) exit 6;; esac

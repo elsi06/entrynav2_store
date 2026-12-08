@@ -1,140 +1,166 @@
-// Two signed offline releases, installed on the emulator's private writable disk.
-#define _GLIBCXX_USE_CXX11_ABI 0
 #include "bmw_framework.hpp"
 #include "release_notes.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
-#include <string>
-#include <vector>
 
-extern "C" unsigned char* SHA256(const unsigned char*, size_t, unsigned char*);
+extern char **environ;
+const char *appToolDirectory();
+
 namespace {
-using std::string;
-const char rootPath[] = "/opt/entry-store-aa";
-#define root string(rootPath)
-#define active (root + "/active")
-#define cache string("/opt/mini-extensions/aa-cache/")
-const char *bin = "/opt/aa", *plugin = "/opt/hmi/data/ro/Plugins/EntryAad";
-const char *first = "0.13.0-rc.23", *latest = "1.0.0";
-struct File { const char *version, *group, *name; int mode; const char *digest; };
-const File files[] = {
-#include "aa_files.inc"
+struct App {
+    const char *id, *name, *repository;
 };
-
-struct Notes { const char *version, *digest; };
-const Notes releaseNotes[] = {
-#include "aa_notes.inc"
+const App catalog[] = {
+    {"android-auto", "Android Auto", "Jiraiya43/EntryNav2-Android-Auto"},
+#include "app_entries.inc"
 };
+const App *selected = catalog, *runningApp;
+bmw::PluginApp *instance;
+evo::app::AppRunnable poll;
+pid_t child;
+const char *operation;
+bool showAfterCheck;
+char status[96], offered[64];
 
-string linkValue(const string& path) {
-    char buf[256];
-    const ssize_t n = readlink(path.c_str(), buf, sizeof(buf));
-    return n > 0 ? string(buf, n) : "";
+void text(unsigned id, const char *s) {
+    unsigned short value[160] = {};
+    for (size_t i = 0; s[i] && i < 159; ++i)
+        value[i] = static_cast<unsigned char>(s[i]);
+    instance->updateModel(id, bmw::BasicString<unsigned short>(value));
 }
-bool absent(const string& path) {
-    struct stat st;
-    return lstat(path.c_str(), &st) < 0 && errno == ENOENT;
+void metadataPath(char *path, size_t capacity, const char *name) {
+    if (selected == catalog)
+        snprintf(path, capacity, "/run/entry-store-aa/current/%s", name);
+    else
+        snprintf(path, capacity, "/run/entry-store-app-offers/%s/%s", selected->id, name);
 }
-bool compatibleLink(const string& path, const char* group) {
-    return absent(path) || linkValue(path) == active + "/" + group;
-}
-bool removeFile(const string& path) { return !unlink(path.c_str()) || errno == ENOENT; }
-bool removeDir(const string& path) { return !rmdir(path.c_str()) || errno == ENOENT; }
-
-bool cleanup(const string& slot, const char *version) {
-    for (const File& f : files)
-        if (!strcmp(f.version,version) && !removeFile(slot+"/"+f.group+"/"+f.name)) return false;
-    return removeDir(slot+"/bin") && removeDir(slot+"/plugin") && removeDir(slot);
-}
-bool readVerified(const string& src, const char* digest, std::vector<unsigned char>& bytes) {
-    FILE* input = fopen(src.c_str(),"rb");
-    if (!input) return false;
-    unsigned char block[8192];
-    size_t n;
-    while ((n=fread(block,1,sizeof(block),input)) && bytes.size()<2*1024*1024)
-        bytes.insert(bytes.end(),block,block+n);
-    bool ok = feof(input) && !ferror(input) && !bytes.empty();
-    fclose(input);
-    if (!ok) return false;
-    unsigned char hash[32];
-    char hex[65];
-    SHA256(bytes.data(),bytes.size(),hash);
-    for(int i=0;i<32;++i) snprintf(hex+2*i,3,"%02x",hash[i]);
-    return !strcmp(hex, digest);
-}
-bool copyFile(const File& f, const string& slot) {
-    std::vector<unsigned char> bytes;
-    if (!readVerified(cache + f.version + "/" + f.name, f.digest, bytes)) return false;
-    string target=slot+"/"+f.group+"/"+f.name;
-    int fd=open(target.c_str(),O_WRONLY|O_CREAT|O_EXCL,f.mode);
-    if(fd<0) return false;
-    bool ok = !fchmod(fd,f.mode) && write(fd,bytes.data(),bytes.size())==(ssize_t)bytes.size() && !fsync(fd);
-    return close(fd)==0 && ok;
-}
-bool expose(const string& path,const char* group) {
-    string target=active+"/"+group;
-    return linkValue(path)==target || !symlink(target.c_str(),path.c_str());
-}
-bool change(int action) {
-    const string current=linkValue(active);
-    if (!compatibleLink(bin,"bin") || !compatibleLink(plugin,"plugin")) return false;
-    if (!current.empty() && current!=first && current!=latest) return false;
-    if (action==3) {
-        if (!removeFile(active) || !removeFile(bin) || !removeFile(plugin)) return false;
-        return cleanup(root+"/"+first,first) && cleanup(root+"/"+latest,latest)
-            && removeFile(root+"/next") && removeDir(root);
+void redraw() {
+    char path[192], installed[64] = {}, label[160];
+    if (selected == catalog)
+        snprintf(path, sizeof(path), "/opt/entry-store-aa/active");
+    else
+        snprintf(path, sizeof(path), "/opt/entry-store-apps/%s/active", selected->id);
+    ssize_t n = readlink(path, installed, sizeof(installed) - 1);
+    if (n > 0)
+        installed[n] = 0;
+    metadataPath(path, sizeof(path), "VERSION");
+    offered[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fgets(offered, sizeof(offered), f))
+            offered[strcspn(offered, "\r\n")] = 0;
+        fclose(f);
     }
-    const char* version=action==1 && absent(cache+latest) ? first : latest;
-    if ((action==1 && !absent(active)) || (action==2 && current!=first)) return false;
-    if (mkdir(root.c_str(),0755) && errno!=EEXIST) return false;
-    const string slot=root+"/"+version;
-    if (!cleanup(slot,version) || mkdir(slot.c_str(),0755) || mkdir((slot+"/bin").c_str(),0755)
-        || mkdir((slot+"/plugin").c_str(),0755)) return false;
-    for(const File& f:files)
-        if (!strcmp(f.version,version) && !copyFile(f,slot)) { cleanup(slot,version); return false; }
-    const string next=root+"/next";
-    if (!expose(bin,"bin") || !expose(plugin,"plugin") || !removeFile(next)
-        || symlink(version,next.c_str()) || rename(next.c_str(),active.c_str())) return false;
-    sync();
+    text(926, selected->name);
+    snprintf(label, sizeof(label), "Installed: %s", *installed ? installed : "none managed");
+    text(910, label);
+    snprintf(label, sizeof(label), "Available: %s", *offered ? offered : "check for updates");
+    text(911, label);
+    text(927, status);
+}
+void openNotes() {
+    char path[192];
+    metadataPath(path, sizeof(path), "NOTES");
+    showReleaseNotes(instance, offered, path, true);
+}
+template <unsigned index> bool openApp(void *, const bmw::Parcel &) {
+    selected = &catalog[index];
+    snprintf(status, sizeof(status), "%s", child && selected == runningApp ? "Working..." : "");
+    instance->triggerEvent(6900);
+    redraw();
+    fprintf(stderr, "EntryStore %s action=0\n", selected->name);
     return true;
 }
-const char* offeredVersion() {
-    return absent(cache + latest) ? first : latest;
+void finished(void *) {
+    int wstatus = 0;
+    pid_t pid = waitpid(child, &wstatus, WNOHANG);
+    if (!pid || (pid < 0 && errno == EINTR)) {
+        evo::app::postRunnable(instance, poll, 400);
+        return;
+    }
+    child = 0;
+    int code = pid > 0 && WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : 1;
+    fprintf(stderr, "EntryStore %s operation=%s result=%d\n", runningApp->name, operation, code);
+    if (runningApp != selected)
+        return;
+    const char *message = "Operation failed";
+    if (code == 0) {
+        if (!strcmp(operation, "check"))
+            message = "Release available";
+        else if (!strcmp(operation, "delete"))
+            message = "Removed";
+        else
+            message = "Installed. Restart HMI to load.";
+    } else if (code == 2)
+        message = "Already up to date";
+    else if (code == 3)
+        message = "Check for updates again";
+    else if (code == 4)
+        message = "Download failed. Check Wi-Fi.";
+    else if (code == 5)
+        message = "Release verification failed";
+    else if (code == 6)
+        message = "Installer refused the change";
+    else if (code == 7)
+        message = "Managed outside this source";
+    snprintf(status, sizeof(status), "%s", message);
+    redraw();
+    if (showAfterCheck && (code == 0 || code == 2))
+        openNotes();
 }
-
-bool openNotes(bmw::PluginApp* app) {
-    const char* version = offeredVersion();
-    const string path = cache + version + "/RELEASE_NOTES";
-    for (const Notes& notes : releaseNotes) {
-        if (strcmp(notes.version, version)) continue;
-        std::vector<unsigned char> bytes;
-        if (!readVerified(path, notes.digest, bytes)) return false;
-        showReleaseNotes(app, version, path.c_str(), false);
-        fprintf(stderr, "EntryStore Android Auto notes version=%s\n", version);
+template <int action> bool manage(void *, const bmw::Parcel &) {
+    if (child)
+        return true;
+    showAfterCheck = action == 904;
+    if (showAfterCheck && *offered) {
+        openNotes();
         return true;
     }
-    return false;
-}
-
-template<int action> bool select(void* owner,const bmw::Parcel&) {
-    auto* app=static_cast<bmw::PluginApp*>(owner);
-    if(action==0) app->triggerEvent(6900);
-    bool ok = action == 4 ? openNotes(app) : action == 0 || change(action);
-    const string v=linkValue(active);
-    const bool external=!compatibleLink(bin,"bin") || !compatibleLink(plugin,"plugin");
-    const int label=external ? 923 : !ok ? 922 : v==first ? 920 : v==latest ? 921 : 919;
-    app->updateModel(911,bmw::TextID(label));
-    fprintf(stderr,"EntryStore Android Auto action=%d version=%s ok=%d\n",action,v.c_str(),ok);
+    operation = action == 901 ? "install" : action == 902 ? "update" : action == 903 ? "delete" : "check";
+    const bool needsOffer = action == 901 || action == 902;
+    if (needsOffer && !*offered) {
+        snprintf(status, sizeof(status), "Check for updates first");
+        redraw();
+        return true;
+    }
+    const char *directory = appToolDirectory();
+    char path[192];
+    snprintf(path, sizeof(path), "%s/%s", directory ? directory : "",
+             selected == catalog ? "aa-upstream" : "store-native");
+    const char *args[] = {path, operation, nullptr, nullptr, nullptr, nullptr};
+    size_t i = 2;
+    if (selected != catalog) {
+        args[i++] = selected->id;
+        args[i++] = selected->repository;
+    }
+    if (needsOffer)
+        args[i] = offered;
+    pid_t pid;
+    if (!directory || posix_spawn(&pid, path, nullptr, nullptr, const_cast<char **>(args), environ)) {
+        snprintf(status, sizeof(status), "Could not start app manager");
+    } else {
+        child = pid;
+        runningApp = selected;
+        snprintf(status, sizeof(status), "Working...");
+        evo::app::postRunnable(instance, poll, 400);
+    }
+    redraw();
     return true;
 }
-}
-void registerAndroidAuto(bmw::PluginApp* app) {
+} // namespace
+void registerAndroidAuto(bmw::PluginApp *app) {
     using evo::app::addAction;
-    addAction(app,900,select<0>); addAction(app,901,select<1>);
-    addAction(app,902,select<2>); addAction(app,903,select<3>);
-    addAction(app,904,select<4>);
+    instance = app;
+    evo::app::makeRunnable(poll, finished);
+    addAction(app, 900, openApp<0>);
+#include "app_open.inc"
+    addAction(app, 901, manage<901>);
+    addAction(app, 902, manage<902>);
+    addAction(app, 903, manage<903>);
+    addAction(app, 904, manage<904>);
+    addAction(app, 905, manage<905>);
 }
