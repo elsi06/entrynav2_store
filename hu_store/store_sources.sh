@@ -55,9 +55,6 @@ if [ "$op" = discover ]; then
     descriptor=$work/store-source.txt
     "$ssl" rsa -pubin -in "$work/store-source-key.pem" -pubout -out "$work/KEY.pem" || exit 5
     "$ssl" dgst -sha256 -verify "$work/KEY.pem" -signature "$work/store-source.txt.sig" "$descriptor" || exit 5
-    # Only printable ASCII plus LF is allowed, including on older BusyBox awk versions.
-    "$bb" tr -cd '\012\040-\176' < "$descriptor" > "$work/ascii"
-    "$bb" cmp -s "$descriptor" "$work/ascii" || exit 5
     "$bb" awk -v repo="$requested" '
         NR==1 && $0=="entrynav2-store-source 1" {next}
         NR==2 && /^app [a-z][a-z0-9-]*$/ && length(substr($0,5))<=48 {next}
@@ -70,6 +67,10 @@ if [ "$op" = discover ]; then
     "$bb" awk 'NR==4{print substr($0,8)}' "$descriptor" > "$work/REPO"
     id=$("$bb" cat "$work/ID")
     canonical=$("$bb" cat "$work/REPO")
+    name=$("$bb" cat "$work/NAME")
+    # Compare canonical bytes as well: awk implementations can omit embedded NULs.
+    printf 'entrynav2-store-source 1\napp %s\nname %s\nsource %s\n' "$id" "$name" "$canonical" > "$work/canonical"
+    "$bb" cmp "$descriptor" "$work/canonical" >/dev/null || exit 5
     available || exit 7
     "$ssl" rsa -pubin -in "$work/KEY.pem" -pubout -outform DER -out "$work/key.der" || exit 5
     digest=$("$ssl" dgst -sha256 "$work/key.der") || exit 5
