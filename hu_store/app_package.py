@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-from store_release import release_notes, version_number
+from store_release import MAX_NOTES_BYTES, readable_text, release_notes, version_number
 
 APP_ID = r"[a-z][a-z0-9-]{0,47}"
 REPOSITORY = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
@@ -24,7 +24,7 @@ def validate_source(app_id, repository):
         raise ValueError("Expected a GitHub owner/repository name")
 
 
-def package(app_id, repository, version, payload, output, key, notes=None, name=None):
+def package(app_id, repository, version, payload, output, key, notes=None, name=None, description=None):
     validate_source(app_id, repository)
     name = app_id[:40] if name is None else name
     if not re.fullmatch(DISPLAY_NAME, name):
@@ -62,6 +62,14 @@ def package(app_id, repository, version, payload, output, key, notes=None, name=
         (assets / MANIFEST).write_text("\n".join(rows) + "\n", encoding="ascii")
         subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
                         assets / (MANIFEST + ".sig"), assets / MANIFEST], check=True)
+        if description is not None:
+            with description.open("rb") as stream:
+                body = readable_text(stream.read(MAX_NOTES_BYTES + 1), "App description")
+            about = assets / "store-description.txt"
+            header = f"entrynav2-store-description 1\napp {app_id}\nsource {repository}\n\n"
+            about.write_bytes(header.encode("ascii") + body)
+            subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
+                            assets / "store-description.txt.sig", about], check=True)
         descriptor = assets / "store-source.txt"
         descriptor.write_text(f"entrynav2-store-source 1\napp {app_id}\nname {name}\nsource {repository}\n",
                               encoding="ascii")
@@ -82,5 +90,6 @@ if __name__ == "__main__":
     parser.add_argument("--signing-key", required=True, type=Path)
     parser.add_argument("--notes", type=Path)
     parser.add_argument("--name", help="App name shown when adding this repository in iDrive")
+    parser.add_argument("--description", type=Path, help="UTF-8 app description shown before installation (up to 8192 bytes)")
     args = parser.parse_args()
-    package(args.app_id, args.repository, args.version, args.payload, args.output, args.signing_key, args.notes, args.name)
+    package(args.app_id, args.repository, args.version, args.payload, args.output, args.signing_key, args.notes, args.name, args.description)

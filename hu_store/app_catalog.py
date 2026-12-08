@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 from app_package import DISPLAY_NAME, validate_source
+from store_release import readable_text
 
 HERE = Path(__file__).resolve().parent
 
@@ -20,8 +21,12 @@ def load(path):
     seen = set()
     repositories = {"jiraiya43/entrynav2-android-auto"}
     for entry in entries:
-        if set(entry) != {"id", "name", "repository", "public_key"}:
+        if not isinstance(entry, dict) or set(entry) - {"description"} != {"id", "name", "repository", "public_key"}:
             raise ValueError("Each catalog app needs id, name, repository and public_key")
+        if "description" in entry:
+            if not isinstance(entry["description"], str):
+                raise ValueError("Catalog description must be text")
+            entry["description"] = readable_text(entry["description"].encode("utf-8"), "Catalog description")
         validate_source(entry["id"], entry["repository"])
         if entry["id"] in seen or not re.fullmatch(DISPLAY_NAME, entry["name"]):
             raise ValueError("Duplicate ID or invalid display name")
@@ -42,6 +47,7 @@ def build(directory, compiler, catalog):
         "aa-upstream": [HERE / "aa_upstream.c", HERE / "vendor/cJSON.c", "-lm"],
         "aa-unpack": [HERE / "aa_install.c"],
         "store-install": [HERE / "store_install.c"],
+        "store-description-text": [HERE / "description_text.c"],
     }.items():
         subprocess.run([*compiler, *sources, "-o", helpers / name], check=True)
     reserved = {"android-auto", "entryaad", "miniextensions"} | {entry["id"] for entry in catalog}
@@ -52,7 +58,12 @@ def build(directory, compiler, catalog):
                          ("store-native-user", "store_native.sh"), ("store-sources", "store_sources.sh"),
                          ("aa-release-key.pem", "aa-release-key.pem")]:
         shutil.copyfile(HERE / source, helpers / name)
+    (helpers / "description-android-auto.txt").write_text(
+        "Use Android Auto on the iDrive display to access navigation, music, and other compatible "
+        "apps from your Android phone.", encoding="utf-8")
     for entry in catalog:
+        if "description" in entry:
+            (helpers / f"description-{entry['id']}.txt").write_bytes(entry["description"])
         subprocess.run(["openssl", "rsa", "-pubin", "-in", entry["public_key"], "-pubout",
                         "-out", helpers / f"native-key-{entry['id']}.pem"], check=True)
 

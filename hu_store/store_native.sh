@@ -32,7 +32,7 @@ case "$op" in
         "$tools/store-install" delete "$id" "$repo" || result=$?
         case "$result" in 0) exit 0;; 3) exit 7;; *) exit 6;; esac
         ;;
-    check|install|update) ;;
+    check|install|update|description) ;;
     *) exit 1;;
 esac
 state=/run/entry-store-app-offers/$id
@@ -47,6 +47,26 @@ hash() { sum=$("$ssl" dgst -sha256 "$1") || exit 5; printf '%s\n' "${sum##* }"; 
 valid_file() {
     [ "$("$bb" wc -c < "$1")" -eq "$2" ] && [ "$(hash "$1")" = "$3" ] || exit 5
 }
+if [ "$op" = description ]; then
+    key_hash=$(hash "$key")
+    cache=/var/local/data/entry-store/descriptions/$id/$repo/$key_hash
+    if "$tools/aa-fetch" "$base/store-description.txt" "$work/about"; then
+        [ "$("$bb" wc -c < "$work/about")" -le 8448 ] || exit 5
+        fetch store-description.txt.sig "$work/signature"
+        "$ssl" dgst -sha256 -verify "$key" -signature "$work/signature" "$work/about" >/dev/null || exit 5
+        "$tools/store-description-text" "$id" "$repo" "$work/about" > "$work/DESCRIPTION" || exit 5
+        "$bb" mkdir -p "$cache"
+        # A temporary file on the persistent filesystem keeps offline reads atomic.
+        "$bb" cp "$work/DESCRIPTION" "$cache/.next"
+        "$bb" mv "$cache/.next" "$cache/body"
+    elif [ -s "$cache/body" ]; then
+        "$bb" cp "$cache/body" "$work/DESCRIPTION"
+    else
+        exit 4
+    fi
+    "$bb" mv "$work/DESCRIPTION" "$state/DESCRIPTION"
+    exit 0
+fi
 manifest=$work/store-package.manifest
 fetch store-package.manifest "$manifest"
 fetch store-package.manifest.sig "$work/signature"

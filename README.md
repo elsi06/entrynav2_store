@@ -75,7 +75,7 @@ For Android Auto the adapter reads the stable tag, release body, and official ar
 
 Connect to Wi-Fi and open **Media/Radio → Apps → Repositories → Add repository**. Enter the GitHub repository as `owner/repository` using the controller and look it up. The Store reads the publisher details from the latest stable release. Compare the displayed SHA-256 public-key fingerprint with the one supplied independently by the publisher, then confirm trust.
 
-Open the app under **Repositories** and select **Check for updates**. Use **Release notes**, **Install**, **Update**, and **Delete** as you would for a catalog app. The Store remembers the repository and its publisher key across restarts. Deleting the app works offline and leaves the repository available for reinstallation. Updates must verify against the saved key.
+Open the app under **Repositories** and select **Check for updates**. Select **Description** to read what the app does before installation. Use **Release notes**, **Install**, **Update**, and **Delete** as you would for a catalog app. The Store remembers the repository and its publisher key across restarts. Deleting the app works offline and leaves the repository available for reinstallation. Updates must verify against the saved key.
 
 ### Publish a native Store app
 
@@ -83,8 +83,10 @@ A repository can integrate by publishing native v1 assets with its latest stable
 
 ```sh
 python3 hu_store/app_package.py sample-reader example/sample-reader 1.0.0 \
-  payload release-assets --name "Sample reader" --signing-key publisher-private.pem --notes RELEASE_NOTES.txt
+  payload release-assets --name "Sample reader" --description DESCRIPTION.txt --signing-key publisher-private.pem --notes RELEASE_NOTES.txt
 ```
+
+Use the optional `--description` argument for a plain UTF-8 text file of up to 8192 bytes. Describe what the app does, where the driver will find it, and any requirements. For example, “Read saved articles on the iDrive display. Connect to Wi-Fi to download new articles.” Use release notes for changes in a specific version. The package builder creates `store-description.txt` and `store-description.txt.sig`. The Store checks their signature against the trusted publisher key and matches the app ID and repository before showing the text. After the first successful download, the description is also available offline. Existing packages can still be installed without one.
 
 Upload every file in `release-assets/` under its original name. The tool signs `store-package.manifest` with RSA/SHA-256. It records the app ID, repository, firmware/ABI target, version, and each payload file's relative name, mode, size, and SHA-256 digest. Optional release notes are covered by the same manifest. The stored offer binds the version and manifest digest the user selected. If the current release changes before installation, the Store asks for another check.
 
@@ -101,13 +103,14 @@ To also include the app in the built-in catalog, add it to a JSON file such as `
   {
     "id": "sample-reader",
     "name": "Sample reader",
+    "description": "Read saved articles on the iDrive display.",
     "repository": "example/sample-reader",
     "public_key": "keys/sample-reader.pem"
   }
 ]
 ```
 
-Build with `python3 hu_store/build_image.py artifacts/store.ext4 --app-catalog catalog.json`. Each catalog entry receives the same iDrive controls. The catalog, publisher keys and runtime helpers travel inside the signed Store plugin, including when delivered as a Store update. Native apps have their own installation directories under `/opt/entry-store-apps/<id>/`. User-added repositories work on the same Store build without editing this catalog.
+Build with `python3 hu_store/build_image.py artifacts/store.ext4 --app-catalog catalog.json`. A catalog entry can include an optional `description` string for first-use offline access. Each catalog entry receives the same iDrive controls. The catalog, publisher keys and runtime helpers travel inside the signed Store plugin, including when delivered as a Store update. Native apps have their own installation directories under `/opt/entry-store-apps/<id>/`. User-added repositories work on the same Store build without editing this catalog.
 
 ### Exercise both package formats
 
