@@ -1,9 +1,12 @@
 """Regression tests for last-compatible-package publication against a bare Git remote."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 
 from publish_channel import BRANCH, publish
 from publisher import run
@@ -55,6 +58,29 @@ class PublishChannelTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "newer version"):
             publish(first, self.repo, self.remote)
         self.assertEqual(self.tip(), second_tip)
+
+    def test_concurrent_publishers(self):
+        publish(self.build("first", "1.0.0"), self.repo, self.remote)
+        lower = self.build("lower", "1.1.0")
+        higher = self.build("higher", "1.2.0")
+        before_push = threading.Barrier(2, timeout=10)
+        original = subprocess.run
+
+        def synchronize(command, **options):
+            if command[:2] == ["git", "push"]:
+                before_push.wait()
+            return original(command, **options)
+
+        with patch("publish_channel.subprocess.run", synchronize), ThreadPoolExecutor(max_workers=2) as jobs:
+            results = [jobs.submit(publish, path, self.repo, self.remote) for path in (lower, higher)]
+            failures = [job.exception() for job in results if job.exception()]
+        self.assertEqual(len(failures), 1)
+        self.assertIsInstance(failures[0], subprocess.CalledProcessError)
+        publish(higher, self.repo, self.remote)
+        tip = self.tip()
+        with self.assertRaisesRegex(ValueError, "newer version"):
+            publish(lower, self.repo, self.remote)
+        self.assertEqual(self.tip(), tip)
 
 
 if __name__ == "__main__":
