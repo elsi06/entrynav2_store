@@ -8,7 +8,23 @@ ssl=/usr/bin/openssl
 op=$1 id=$2 repo=$3 expected=${4:-}
 case "$id" in ''|*[!a-z0-9-]*|android-auto) exit 5;; esac
 case "$repo" in *[!A-Za-z0-9_./-]*|*/*/*|./*|../*|*/.|*/..|/*|*/) exit 5;; */*) ;; *) exit 5;; esac
-key="$tools/native-key-$id.pem"
+case "${0##*/}" in
+    store-native-user)
+        exec 8>/run/entry-store-source-lock
+        "$bb" flock -s -n 8 || exit 6
+        registry=/var/local/data/entry-store/sources/$id
+        # A Store update can introduce a catalog entry with a previously user-added ID.
+        [ -s "$tools/reserved-ids" ] || exit 5
+        if [ "$op" != delete ] && "$bb" grep -Fxq -- "$id" "$tools/reserved-ids"; then exit 7; fi
+        [ -f "$registry/REPO" ] && [ "$("$bb" cat "$registry/REPO")" = "$repo" ] || exit 7
+        key="$registry/KEY.pem"
+        ;;
+    store-native)
+        [ ! -d "/var/local/data/entry-store/sources/$id" ] || exit 7
+        key="$tools/native-key-$id.pem"
+        ;;
+    *) exit 5 ;;
+esac
 [ -f "$key" ] || exit 5
 case "$op" in
     delete)

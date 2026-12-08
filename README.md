@@ -1,6 +1,6 @@
 # EntryNav2 Store
 
-EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version adds live upstream app updates and a shared installer for catalog apps. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. In-vehicle testing is still pending. [Download the beta](https://github.com/elsi06/entrynav2_store/releases/tag/v0.1.0-beta.1)
+EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. In-vehicle testing is still pending. [Download the beta](https://github.com/elsi06/entrynav2_store/releases/tag/v0.1.0-beta.1)
 
 ## Build and open the Store
 
@@ -71,18 +71,30 @@ Each catalog entry has an app ID, a source repository, and a trusted publisher k
 
 For Android Auto the adapter reads the stable tag, release body, and official archive and checksum assets. It binds the chosen version to the checksum returned by GitHub, checks the downloaded tar, verifies the upstream RSA signature on `UPDATE`, and compares the version and all seven expected file records with the archive. The release body comes from GitHub over HTTPS. Its text is separate from the signed installation manifest. Notes longer than 8 KiB are shortened for the iDrive reader. Binaries and the HMI plugin remain accessible through the original Android Auto paths, `/opt/aa` and `/opt/hmi/data/ro/Plugins/EntryAad`. [Upstream project](https://github.com/Jiraiya43/EntryNav2-Android-Auto)
 
+### Add a repository in iDrive
+
+Connect to Wi-Fi and open **Media/Radio → Apps → Repositories → Add repository**. Enter the GitHub repository as `owner/repository` using the controller and look it up. The Store reads the publisher details from the latest stable release. Compare the displayed SHA-256 public-key fingerprint with the one supplied independently by the publisher, then confirm trust.
+
+Open the app under **Repositories** and select **Check for updates**. Use **Release notes**, **Install**, **Update**, and **Delete** as you would for a catalog app. The Store remembers the repository and its publisher key across restarts. Deleting the app works offline and leaves the repository available for reinstallation. Updates must verify against the saved key.
+
 ### Publish a native Store app
 
 A repository can integrate by publishing native v1 assets with its latest stable GitHub release. Place application binaries in `payload/bin/` and HMI plugin files in `payload/plugin/`. At least one of the directories must contain a file. The v1 format accepts regular files directly in those two directories, up to 64 files, 8 MiB each and 32 MiB total. App payloads target the supported ARM hard-float EntryEvo firmware. The HMI plugin directory uses the catalog app ID. Apps keep their persistent user data outside the versioned slot.
 
 ```sh
 python3 hu_store/app_package.py sample-reader example/sample-reader 1.0.0 \
-  payload release-assets --signing-key publisher-private.pem --notes RELEASE_NOTES.txt
+  payload release-assets --name "Sample reader" --signing-key publisher-private.pem --notes RELEASE_NOTES.txt
 ```
 
 Upload every file in `release-assets/` under its original name. The tool signs `store-package.manifest` with RSA/SHA-256. It records the app ID, repository, firmware/ABI target, version, and each payload file's relative name, mode, size, and SHA-256 digest. Optional release notes are covered by the same manifest. The stored offer binds the version and manifest digest the user selected. If the current release changes before installation, the Store asks for another check.
 
-Add the app to a JSON catalog such as `catalog.json`. Obtain the public key from the publisher through a trusted channel. Key paths are relative to the catalog file.
+For discovery in iDrive, the same command produces `store-source.txt`, its detached signature `store-source.txt.sig`, and the RSA public key `store-source-key.pem`. Publish all three alongside the package assets in each stable GitHub release. Keep the same app ID, repository identity, and signing key for updates. Each repository provides one app. You can reproduce the fingerprint shown in iDrive with the following command.
+
+```sh
+openssl pkey -pubin -in release-assets/store-source-key.pem -outform DER | openssl dgst -sha256
+```
+
+To also include the app in the built-in catalog, add it to a JSON file such as `catalog.json`. Obtain the public key from the publisher through a trusted channel. Key paths are relative to the catalog file.
 
 ```json
 [
@@ -95,13 +107,14 @@ Add the app to a JSON catalog such as `catalog.json`. Obtain the public key from
 ]
 ```
 
-Build with `python3 hu_store/build_image.py artifacts/store.ext4 --app-catalog catalog.json`. Each catalog entry receives the same iDrive controls. The catalog, publisher keys and runtime helpers travel inside the signed Store plugin, including when delivered as a Store update. Native apps have their own installation directories under `/opt/entry-store-apps/<id>/`. Selecting arbitrary repositories from iDrive is a future feature. For now, a catalog change is delivered with a new Store build.
+Build with `python3 hu_store/build_image.py artifacts/store.ext4 --app-catalog catalog.json`. Each catalog entry receives the same iDrive controls. The catalog, publisher keys and runtime helpers travel inside the signed Store plugin, including when delivered as a Store update. Native apps have their own installation directories under `/opt/entry-store-apps/<id>/`. User-added repositories work on the same Store build without editing this catalog.
 
 ### Exercise both package formats
 
-`hu_store/check.py` checks Android Auto with a simulated home WLAN and public GitHub. It uses the GitHub CLI on the host for an independent release reference. `hu_store/check_native_app.py` creates a private publisher key and a test catalog, then serves two signed native releases through a local HTTPS fixture. The sample is scoped to that test image.
+`hu_store/check.py` checks Android Auto with a simulated home WLAN and public GitHub. It uses the GitHub CLI on the host for an independent release reference. `hu_store/check_native_app.py` creates a private publisher key and a test catalog, then serves two signed native releases through a local HTTPS fixture. The sample is scoped to that test image. `hu_store/check_user_source.py` runs a separate two-boot test that starts with an ordinary Store image and enters the repository through iDrive.
 
 ```sh
 python3 hu_store/check.py artifacts/hu-store/store.ext4 artifacts/hu-store/upstream-app-test
 python3 hu_store/check_native_app.py artifacts/hu-store/native-app-test
+python3 hu_store/check_user_source.py artifacts/hu-store/store.ext4 artifacts/hu-store/user-source-test
 ```

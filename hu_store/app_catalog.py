@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 
-from app_package import validate_source
+from app_package import DISPLAY_NAME, validate_source
 
 HERE = Path(__file__).resolve().parent
 
@@ -18,12 +18,17 @@ def load(path):
     if not isinstance(entries, list) or len(entries) > 64:
         raise ValueError("Expected a catalog list of up to 64 apps")
     seen = set()
+    repositories = {"jiraiya43/entrynav2-android-auto"}
     for entry in entries:
         if set(entry) != {"id", "name", "repository", "public_key"}:
             raise ValueError("Each catalog app needs id, name, repository and public_key")
         validate_source(entry["id"], entry["repository"])
-        if entry["id"] in seen or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,39}", entry["name"]):
+        if entry["id"] in seen or not re.fullmatch(DISPLAY_NAME, entry["name"]):
             raise ValueError("Duplicate ID or invalid display name")
+        repository = entry["repository"].lower()
+        if repository in repositories:
+            raise ValueError("Each catalog app must have its own repository")
+        repositories.add(repository)
         seen.add(entry["id"])
         entry["public_key"] = path.parent / entry["public_key"]
     return entries
@@ -39,7 +44,12 @@ def build(directory, compiler, catalog):
         "store-install": [HERE / "store_install.c"],
     }.items():
         subprocess.run([*compiler, *sources, "-o", helpers / name], check=True)
+    reserved = {"android-auto", "entryaad", "miniextensions"} | {entry["id"] for entry in catalog}
+    (helpers / "reserved-ids").write_text("\n".join(sorted(reserved)) + "\n", encoding="ascii")
+    repositories = {"jiraiya43/entrynav2-android-auto"} | {entry["repository"].lower() for entry in catalog}
+    (helpers / "reserved-repos").write_text("\n".join(sorted(repositories)) + "\n", encoding="ascii")
     for name, source in [("aa-install", "aa_install.sh"), ("store-native", "store_native.sh"),
+                         ("store-native-user", "store_native.sh"), ("store-sources", "store_sources.sh"),
                          ("aa-release-key.pem", "aa-release-key.pem")]:
         shutil.copyfile(HERE / source, helpers / name)
     for entry in catalog:

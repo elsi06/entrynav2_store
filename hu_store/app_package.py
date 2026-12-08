@@ -10,8 +10,9 @@ import tempfile
 from store_release import release_notes, version_number
 
 APP_ID = r"[a-z][a-z0-9-]{0,47}"
-REPOSITORY = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+REPOSITORY = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 LEAF = r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}"
+DISPLAY_NAME = r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,39}"
 MANIFEST = "store-package.manifest"
 TARGET = "entryevo-002.176.001-armhf"
 
@@ -23,8 +24,11 @@ def validate_source(app_id, repository):
         raise ValueError("Expected a GitHub owner/repository name")
 
 
-def package(app_id, repository, version, payload, output, key, notes=None):
+def package(app_id, repository, version, payload, output, key, notes=None, name=None):
     validate_source(app_id, repository)
+    name = app_id[:40] if name is None else name
+    if not re.fullmatch(DISPLAY_NAME, name):
+        raise ValueError("Expected a display name of up to 40 simple characters")
     version_number(version)
     if output.exists():
         raise FileExistsError(output)
@@ -58,6 +62,13 @@ def package(app_id, repository, version, payload, output, key, notes=None):
         (assets / MANIFEST).write_text("\n".join(rows) + "\n", encoding="ascii")
         subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
                         assets / (MANIFEST + ".sig"), assets / MANIFEST], check=True)
+        descriptor = assets / "store-source.txt"
+        descriptor.write_text(f"entrynav2-store-source 1\napp {app_id}\nname {name}\nsource {repository}\n",
+                              encoding="ascii")
+        subprocess.run(["openssl", "rsa", "-in", key, "-pubout", "-out",
+                        assets / "store-source-key.pem"], check=True)
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
+                        assets / "store-source.txt.sig", descriptor], check=True)
         assets.rename(output)
 
 
@@ -70,5 +81,6 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--signing-key", required=True, type=Path)
     parser.add_argument("--notes", type=Path)
+    parser.add_argument("--name", help="App name shown when adding this repository in iDrive")
     args = parser.parse_args()
-    package(args.app_id, args.repository, args.version, args.payload, args.output, args.signing_key, args.notes)
+    package(args.app_id, args.repository, args.version, args.payload, args.output, args.signing_key, args.notes, args.name)
