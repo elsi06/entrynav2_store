@@ -10,9 +10,14 @@ import urllib.error
 import urllib.request
 
 from app_package import AA_REPOSITORIES, DISPLAY_NAME, MANIFEST, TARGET, validate_source
+from store_release import version_number
 
-CATALOG = "store-catalog.txt"
-HEADER = "entrynav2-store-catalog 1"
+# Format 1 stays published for Stores that predate format 2. Newer Stores prefer format 2, which
+# is where new line types go. Each format has its own file, signature and serial on the head unit.
+CATALOGS = {1: "store-catalog.txt", 2: "store-catalog-2.txt"}
+CATALOG = CATALOGS[1]
+HEADERS = {version: f"entrynav2-store-catalog {version}" for version in CATALOGS}
+HEADER = HEADERS[1]
 CHANNEL = "entrynav2-store-v1"
 FINGERPRINT = r"[0-9A-F]{64}"
 SERIAL = r"[1-9][0-9]{0,9}"
@@ -21,6 +26,13 @@ MAX_BYTES = 65536
 RESERVED_IDS = {"android-auto", "entryaad", "miniextensions"}
 RESERVED_REPOSITORIES = AA_REPOSITORIES
 FIELDS = {"id", "name", "repository", "fingerprint"}
+# A submission may list versions the head unit must no longer offer. Only format 2 carries them.
+OPTIONAL = {"withdrawn"}
+MAX_WITHDRAWN = 64
+
+
+def version_key(version):
+    return tuple(int(part) for part in version.split("."))
 
 
 def unique_fields(pairs):
@@ -33,8 +45,19 @@ def unique_fields(pairs):
 
 
 def check_entry(entry):
-    if not isinstance(entry, dict) or set(entry) != FIELDS or not all(isinstance(v, str) for v in entry.values()):
-        raise ValueError(f"Each catalog app needs exactly the string fields {sorted(FIELDS)}")
+    if not isinstance(entry, dict) or not FIELDS <= set(entry) <= FIELDS | OPTIONAL or \
+            not all(isinstance(entry[f], str) for f in FIELDS):
+        raise ValueError(f"Each catalog app needs exactly the string fields {sorted(FIELDS)}, "
+                         f"optionally {sorted(OPTIONAL)}")
+    if "withdrawn" in entry:
+        withdrawn = entry["withdrawn"]
+        if not isinstance(withdrawn, list) or not all(isinstance(v, str) for v in withdrawn) or \
+                len(withdrawn) > MAX_WITHDRAWN:
+            raise ValueError(f"withdrawn for {entry.get('id')} must list up to {MAX_WITHDRAWN} version strings")
+        for version in withdrawn:
+            version_number(version)
+        if len(set(withdrawn)) != len(withdrawn):
+            raise ValueError(f"withdrawn for {entry.get('id')} lists a version twice")
     validate_source(entry["id"], entry["repository"])
     if entry["id"] in RESERVED_IDS or entry["repository"].casefold() in RESERVED_REPOSITORIES:
         raise ValueError(f"Reserved app or repository: {entry['id']}")
@@ -68,37 +91,53 @@ def load(directory):
     return sorted(entries, key=lambda e: (e["name"].casefold(), e["id"]))
 
 
-def render(entries, serial):
+def render(entries, serial, version=1):
     if not re.fullmatch(SERIAL, str(serial)):
         raise ValueError("Catalog serial must be a positive integer of up to 10 digits")
-    rows = [HEADER, f"serial {serial}"]
+    rows = [HEADERS[version], f"serial {serial}"]
     rows += [f"app {e['id']} {e['fingerprint']} {e['repository']} {e['name']}" for e in entries]
+    if version >= 2:
+        # After every app line, ordered by app ID and then version, so the head unit can check the order.
+        rows += [f"withdraw {e['id']} {v}" for e in sorted(entries, key=lambda e: e["id"])
+                 for v in sorted(e.get("withdrawn", ()), key=version_key)]
     data = ("\n".join(rows) + "\n").encode("ascii")
     if len(data) > MAX_BYTES:
         raise ValueError("Catalog exceeds 64 KiB")
     return data
 
 
-def parse(data):
-    """Mirror of the head unit's strict parser, used by tests and before signing."""
+def parse(data, version=None):
+    """Mirror of the head unit's strict parser, used by tests and before signing.
+
+    Without a version, the header selects the format. Format 2 adds withdraw lines after the apps.
+    """
     if len(data) > MAX_BYTES:
         raise ValueError("Catalog exceeds 64 KiB")
     lines = data.decode("ascii").split("\n")
-    if lines[-1] != "" or len(lines) < 3 or lines[0] != HEADER:
+    versions = [v for v, header in HEADERS.items() if header == lines[0] and version in (None, v)]
+    if lines[-1] != "" or len(lines) < 3 or not versions:
         raise ValueError("Unsupported catalog")
     match = re.fullmatch(rf"serial ({SERIAL})", lines[1])
     if not match:
         raise ValueError("Invalid catalog serial")
     entries = []
+    by_id = {}
     for line in lines[2:-1]:
         parts = line.split(" ", 4)
+        if versions[0] >= 2 and parts[0] == "withdraw" and len(parts) == 3 and parts[1] in by_id:
+            version_number(parts[2])
+            by_id[parts[1]].setdefault("withdrawn", []).append(parts[2])
+            continue
         if len(parts) != 5 or parts[0] != "app":
             raise ValueError("Invalid catalog entry")
         entries.append(check_entry(dict(id=parts[1], fingerprint=parts[2], repository=parts[3], name=parts[4])))
+        by_id[parts[1]] = entries[-1]
+    for entry in entries:
+        check_entry(entry)
     if len(entries) > MAX_APPS or len({e["id"] for e in entries}) != len(entries) or \
             len({e["repository"].casefold() for e in entries}) != len(entries):
         raise ValueError("Duplicate or too many catalog entries")
-    if render(entries, match[1]) != data:
+    if render(entries, match[1], versions[0]) != data:
         raise ValueError("Catalog is not in canonical form")
     return int(match[1]), entries
 
@@ -154,17 +193,21 @@ def check_online(entry, base="https://raw.githubusercontent.com"):
 
 
 def build(directory, output, serial, signing_key):
-    data = render(load(directory), serial)
-    parse(data)
+    """Write every catalog format with the same entries and serial, each with its own signature."""
+    entries = load(directory)
+    catalogs = {name: render(entries, serial, version) for version, name in CATALOGS.items()}
+    for version, name in CATALOGS.items():
+        parse(catalogs[name], version)
     if output.exists():
         raise FileExistsError(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         staged = Path(tmp) / "catalog"
         staged.mkdir()
-        (staged / CATALOG).write_bytes(data)
-        subprocess.run(["openssl", "dgst", "-sha256", "-sign", signing_key, "-out",
-                        staged / (CATALOG + ".sig"), staged / CATALOG], check=True)
+        for name, data in catalogs.items():
+            (staged / name).write_bytes(data)
+            subprocess.run(["openssl", "dgst", "-sha256", "-sign", signing_key, "-out",
+                            staged / (name + ".sig"), staged / name], check=True)
         staged.rename(output)
 
 
@@ -177,7 +220,7 @@ def main():
                           help=f"also verify each app's signed {CHANNEL} branch on GitHub")
     sign = commands.add_parser("build", help="write the signed runtime catalog")
     sign.add_argument("directory", type=Path)
-    sign.add_argument("output", type=Path, help="new directory for store-catalog.txt and its signature")
+    sign.add_argument("output", type=Path, help="new directory for store-catalog.txt, store-catalog-2.txt and their signatures")
     sign.add_argument("--serial", required=True, help="strictly increasing number, for example 2026120801")
     sign.add_argument("--signing-key", required=True, type=Path, help="Store release private key")
     args = parser.parse_args()

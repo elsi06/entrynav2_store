@@ -19,18 +19,26 @@ The contract between your repository and the head unit is the signed Store packa
      pull_request:
      release:
        types: [published]
+   permissions: {}
+   concurrency:
+     group: entrynav2-store
+     cancel-in-progress: false
    jobs:
      store:
        runs-on: ubuntu-latest
        permissions:
          contents: write
        steps:
-         - uses: actions/checkout@v4
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+           with:
+             persist-credentials: false
          - run: make            # your build
          - uses: elsi06/entrynav2_store@v1
            with:
              signing-key: ${{ secrets.ENTRYNAV2_STORE_SIGNING_KEY }}
    ```
+
+   The workflow grants write access only to the Store job. `concurrency` queues releases so two runs do not race for the Store channel. Third-party actions such as `actions/checkout` are pinned to a commit. Reference this action by its `v1` tag, which receives compatible fixes, or pin a commit from this repository if you prefer to review each update. The action passes its token to Git itself, so the checkout does not need to keep credentials.
 
 4. Publish a GitHub release with a tag such as `v1.2.0`. The action takes the Store version from the tag.
 
@@ -42,12 +50,13 @@ For example, a project that builds a reader executable and ships map tiles can d
 
 ```json
 {
-  "schema": 2,
+  "schema": 3,
   "id": "sample-reader",
   "name": "Sample reader",
   "repository": "example/sample-reader",
   "target": "entryevo-002.176.001-armhf",
   "min_store_version": "0.2.0",
+  "permissions": ["network"],
   "description": "docs/description.txt",
   "release_notes": "docs/release-notes.txt",
   "files": {
@@ -59,14 +68,27 @@ For example, a project that builds a reader executable and ships map tiles can d
 
 | Field | Contract |
 | --- | --- |
-| `schema` | Integer `1` or `2`. Schema 2 adds `share/` destinations and `min_store_version`. Unknown versions, fields and duplicate keys fail validation. |
+| `schema` | Integer `1`, `2` or `3`. Schema 2 adds `share/` destinations and `min_store_version`. Schema 3 adds `permissions`. Unknown versions, fields and duplicate keys fail validation. |
 | `id` | Stable app identity, 1–48 characters. Start with a lowercase letter and use lowercase letters, digits or hyphens. Built-in identities are reserved. |
 | `name` | Display name, up to 40 characters. Start with an ASCII letter or digit. Spaces, periods, underscores, parentheses and hyphens are also permitted after the first character. |
 | `repository` | GitHub `owner/repo`. Use the same spelling on subsequent releases. The action checks this against the repository running the workflow. In-car discovery requires publicly readable packages. |
 | `target` | `entryevo-002.176.001-armhf`. Build for the supported firmware and ARM hard-float ABI. The manifest declares compatibility. Test your built binaries on the target or emulator. |
-| `min_store_version` | Schema 2, optional. The oldest Store version that can install this package, such as `0.2.0`. An older Store keeps the installed version and shows “Store update required”. |
+| `min_store_version` | Schema 2 or 3, optional. The oldest Store version that can install this package, such as `0.2.0`. An older Store keeps the installed version and shows “Store update required”. |
+| `permissions` | Schema 3, optional. The permissions your app needs, chosen from the table below. The driver reviews them in iDrive before installing, and again for any permission an update adds. A package that declares permissions needs Store `0.2.0` or later, and the publisher raises `requires` for you. |
 | `files` | Keys are installed paths, values are project-relative **build outputs**. Put programs directly in `bin/` and HMI plugin files directly in `plugin/`. With schema 2, put data files such as images, maps or models in `share/`, nested up to four path segments, for example `share/maps/de/tiles.bin`. Use 1–256 nonempty regular files of up to 8 MiB each and 64 MiB in total. Each path segment starts with an ASCII letter or digit, permits letters, digits, periods, underscores and hyphens, and has a 96-character limit. Paths have a 200-character limit. |
 | `description`, `release_notes` | Optional relative paths to separate UTF-8 text files of up to 8192 bytes each. The description explains the app before installation. Release notes describe changes in this version. |
+
+### Declare permissions
+
+| Permission | Declare it when your app |
+| --- | --- |
+| `background` | keeps a program running while its screen is closed |
+| `network` | opens its own internet or network connections |
+| `system-files` | writes anywhere outside `/var/local/data/entry-store-apps/<id>/` |
+| `vehicle-bus` | reads or sends MOST, CAN or diagnostic messages |
+| `wifi` | reads or changes Wi-Fi settings or saved networks |
+
+Permissions are a declaration, not a sandbox. Store apps still run with the head unit's full rights. The list tells the driver what to expect, and catalog reviewers ask you to justify each permission. Declare everything your app does. An app that declares nothing installs without a review screen. Before an update, iDrive shows only permissions the installed version did not have. The approval is bound to the manifest digest the driver reviewed. If a new check replaces the offer, iDrive asks the driver to check again.
 
 All input paths must remain inside the project. Symlinks, absolute paths, parent traversal and arbitrary device destinations are rejected. Executables in `bin/` and shared objects in `plugin/` are installed with mode 0755. Other files use 0644.
 
@@ -117,6 +139,17 @@ Keep the app ID, display name, repository and key stable. A changed name needs a
 ## What iDrive installs
 
 Users enter `owner/repo` under **Apps → Repositories → Add repository** and confirm the publisher's SHA-256 key fingerprint. For channel packages, the car reads the last successfully published Store version from the dedicated branch. An incompatible upstream release or a failed build leaves that version available. Once a channel has been selected, a download or signature failure leaves the installed app in place. The Store verifies the package identity, target, signature and file hashes. Users can remove the managed app offline.
+
+### How the package format grows
+
+The signed `store-package.manifest` starts with five fixed lines: format, app, source, target and version. An optional sixth line, `requires <major.minor.patch>`, names the oldest Store that can read the package. The publisher writes it from `min_store_version`. The Store reads that line before anything else. An older Store shows “Store update required” and keeps the installed version instead of reporting a signature error.
+
+New lines follow two rules, so packages never break a Store that is already in cars.
+
+- A new line type that the Store must understand raises `requires` to the first Store version that reads it. The publisher sets this for you when you use the field that produces the line.
+- A line whose first word starts with `x-` is informational. The signature covers it, and Stores that do not use it skip it. It must not move `requires` off line 6.
+
+Stores that predate this rule reject any unknown line, including `x-` lines. Released Store builds up to `0.1.0-beta.1` do not install native packages at all.
 
 Legacy v1 packages attached to the latest stable GitHub release remain supported. An already enrolled legacy app can adopt the channel on **Check for updates** when its first channel package verifies under the same pinned key and identity. In a built-in JSON catalog, set `"channel": "entrynav2-store-v1"` to select the branch explicitly. Android Auto's reserved system paths require a Store-curated catalog entry and a pinned key. An arbitrary repository cannot claim that profile.
 

@@ -120,22 +120,40 @@ trust() {
     "$bb" rm -rf "$preview"
 }
 
-# Accept only the canonical, Store-signed catalog. Sets $serial on success.
+# Accept only a canonical, Store-signed catalog file in a format this Store reads: 1, or 2, which
+# adds withdraw lines after the apps. A second argument requires one format. Sets $serial and $format.
 catalog_valid() {
-    [ -f "$1/store-catalog.txt" ] && [ -f "$1/store-catalog.txt.sig" ] || return 1
-    [ "$("$bb" wc -c < "$1/store-catalog.txt")" -le 65536 ] || return 1
-    "$ssl" dgst -sha256 -verify "$catalog_key" -signature "$1/store-catalog.txt.sig" \
-        "$1/store-catalog.txt" >/dev/null || return 1
-    "$bb" awk '
+    [ -f "$1" ] && [ -f "$1.sig" ] || return 1
+    [ "$("$bb" wc -c < "$1")" -le 65536 ] || return 1
+    "$ssl" dgst -sha256 -verify "$catalog_key" -signature "$1.sig" "$1" >/dev/null || return 1
+    "$bb" awk -v want="${2:-}" '
+        # Whether version v follows the previous withdraw line version l.
+        function later(  i) {
+            for (i=1; i<=3; i++) if (v[i]+0 != l[i]+0) return v[i]+0 > l[i]+0
+            return 0
+        }
         function badrepo(r,  p) {
             if (split(r, p, "/") != 2) return 1
             if (p[1] !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ || length(p[1]) > 39) return 1
             return p[2] !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ || length(p[2]) > 100
         }
-        NR==1 {if ($0!="entrynav2-store-catalog 1") bad=1; print; next}
+        NR==1 {if (($0!="entrynav2-store-catalog 1" && $0!="entrynav2-store-catalog 2") ||
+                   (want!="" && $2!=want)) bad=1
+               fmt=$2; print; next}
         NR==2 {if (NF!=2 || $1!="serial" || $2!~/^[1-9][0-9]*$/ || length($2)>10) bad=1
                print "serial " $2; next}
+        # withdraw <id> <version>: format 2, after all apps, for a listed app, ordered by ID and version.
+        $1=="withdraw" {
+            n=split($3, v, ".")
+            if (fmt!="2" || NF!=3 || !seen[$2] || n!=3) bad=1
+            for (i=1; i<=3; i++) if (v[i]!~/^(0|[1-9][0-9]*)$/ || length(v[i])>6) bad=1
+            if (withdrawn && ($2<last || ($2==last && !later()))) bad=1
+            last=$2; l[1]=v[1]; l[2]=v[2]; l[3]=v[3]; withdrawn++
+            print $1 " " $2 " " $3
+            next
+        }
         {
+            if (withdrawn) bad=1
             prefix = "app " $2 " " $3 " " $4 " "
             name = substr($0, length(prefix) + 1)
             if ($1!="app" || $2!~/^[a-z][a-z0-9-]*$/ || length($2)>48 ||
@@ -146,10 +164,11 @@ catalog_valid() {
             print prefix name
             count++
         }
-        END {exit (bad || NR<2 || count>256)}' "$1/store-catalog.txt" > "$check" || return 1
+        END {exit (bad || NR<2 || count>256 || withdrawn>count*64)}' "$1" > "$check" || return 1
     # Reject bytes awk may have dropped, such as NULs, or irregular spacing.
-    "$bb" cmp "$1/store-catalog.txt" "$check" >/dev/null || return 1
-    serial=$("$bb" awk 'NR==2{print $2}' "$1/store-catalog.txt")
+    "$bb" cmp "$1" "$check" >/dev/null || return 1
+    format=$("$bb" awk 'NR==1{print $2}' "$1")
+    serial=$("$bb" awk 'NR==2{print $2}' "$1")
 }
 
 newer_or_same() { "$bb" awk -v n="$1" -v o="$2" 'BEGIN{exit !(n+0 >= o+0)}'; }
@@ -159,26 +178,38 @@ if [ "$op" = catalog-refresh ]; then
     case "$url" in *[!A-Za-z0-9_./:-]*) exit 5;; https://raw.githubusercontent.com/*/*/*) ;; *) exit 5;; esac
     work=$("$bb" mktemp -d /run/entry-store-catalog.XXXXXX) || exit 6
     trap '"$bb" rm -rf "$work"' EXIT
-    for asset in store-catalog.txt store-catalog.txt.sig; do
-        "$tools/aa-fetch" "$url/$asset" "$work/$asset" || exit 4
-    done
-    catalog_valid "$work" || exit 5
+    # Prefer format 2. Fall back to format 1 only until this head unit has accepted format 2, so a
+    # missing newer file cannot bring back a catalog without the lines only format 2 carries.
+    version=2
+    name=store-catalog-2.txt
+    if ! "$tools/aa-fetch" "$url/$name" "$work/$name"; then
+        [ ! -f "$state/catalog-2-serial" ] || exit 4
+        version=1
+        name=store-catalog.txt
+        "$tools/aa-fetch" "$url/$name" "$work/$name" || exit 4
+    fi
+    "$tools/aa-fetch" "$url/$name.sig" "$work/$name.sig" || exit 4
+    catalog_valid "$work/$name" "$version" || exit 5
     fresh=$serial
+    # Each format keeps its own serial. Format 1 keeps the file name older Stores use.
+    serial_file=$state/catalog-serial
+    [ "$version" = 1 ] || serial_file=$state/catalog-$version-serial
     saved=0
-    if [ -f "$state/catalog-serial" ]; then saved=$("$bb" cat "$state/catalog-serial") || exit 6; fi
+    if [ -f "$serial_file" ]; then saved=$("$bb" cat "$serial_file") || exit 6; fi
     case "$saved" in ''|*[!0-9]*) exit 6;; esac
     # Never return to an older signed catalog, which could re-list a withdrawn key.
     newer_or_same "$fresh" "$saved" || exit 8
-    if [ "$fresh" = "$saved" ] && catalog_valid "$catalog"; then
-        "$bb" cmp "$work/store-catalog.txt" "$catalog/store-catalog.txt" >/dev/null || exit 5
+    if [ "$fresh" = "$saved" ] && catalog_valid "$catalog/store-catalog.txt" "$version"; then
+        "$bb" cmp "$work/$name" "$catalog/store-catalog.txt" >/dev/null || exit 5
         exit 0
     fi
     "$bb" mkdir -p "$catalog" || exit 6
     printf '%s\n' "$fresh" > "$state/.catalog-serial-next" || exit 6
-    "$bb" mv "$state/.catalog-serial-next" "$state/catalog-serial" || exit 6
-    for asset in store-catalog.txt store-catalog.txt.sig; do
-        "$bb" cp "$work/$asset" "$catalog/.$asset-next" || exit 6
-        "$bb" mv "$catalog/.$asset-next" "$catalog/$asset" || exit 6
+    "$bb" mv "$state/.catalog-serial-next" "$serial_file" || exit 6
+    # iDrive lists the saved catalog under one name, whichever format it holds.
+    for suffix in '' .sig; do
+        "$bb" cp "$work/$name$suffix" "$catalog/.store-catalog.txt$suffix-next" || exit 6
+        "$bb" mv "$catalog/.store-catalog.txt$suffix-next" "$catalog/store-catalog.txt$suffix" || exit 6
     done
     "$bb" sync
     exit 0
@@ -186,8 +217,8 @@ fi
 
 if [ "$op" = catalog-add ]; then
     wanted=$2
-    catalog_valid "$catalog" || exit 5
-    entry=$("$bb" awk -v id="$wanted" 'NR>2 && $2==id {print $3 " " $4}' "$catalog/store-catalog.txt")
+    catalog_valid "$catalog/store-catalog.txt" || exit 5
+    entry=$("$bb" awk -v id="$wanted" 'NR>2 && $1=="app" && $2==id {print $3 " " $4}' "$catalog/store-catalog.txt")
     [ -n "$entry" ] || exit 5
     pinned=${entry%% *}
     use_repository "${entry#* }" || exit 5

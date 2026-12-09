@@ -21,6 +21,11 @@ MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_SHARE_DEPTH = 4
 MAX_PATH = 200
 
+# Declared, not enforced: the driver reviews them before installing, and catalog maintainers
+# ask for a reason for each. A new name needs a Store that knows it, so it raises PERMISSIONS_STORE.
+PERMISSIONS = ("background", "network", "system-files", "vehicle-bus", "wifi")
+PERMISSIONS_STORE = "0.2.0"
+
 AA_REPOSITORIES = {"elsi06/entrynav2-android-auto", "jiraiya43/entrynav2-android-auto"}
 AA_FILES = {"bin/aa-supervisor", "bin/entry-aad", "plugin/libEntryAad.so", "plugin/EntryAad.manifest",
             "plugin/EntryAad.xml", "plugin/EntryAad_ALL_Images.zip", "plugin/EntryAad_ALL_Texts.zip"}
@@ -45,6 +50,26 @@ def destination(path):
     return path
 
 
+def permission_list(permissions):
+    """Return the canonical, sorted list of declared permissions."""
+    if isinstance(permissions, str) or not all(isinstance(p, str) for p in permissions):
+        raise ValueError("Permissions must be a list of names")
+    names = list(permissions)
+    unknown = sorted(set(names) - set(PERMISSIONS))
+    if unknown:
+        raise ValueError(f"Unknown permissions {unknown}. Known: {', '.join(PERMISSIONS)}")
+    if len(set(names)) != len(names):
+        raise ValueError("Each permission may be declared once")
+    return sorted(names)
+
+
+def newer_store(a, b):
+    """The higher of two numeric Store versions, or b when a is None."""
+    if a is None:
+        return b
+    return max(a, b, key=lambda v: tuple(int(x) for x in v.split(".")))
+
+
 def asset_name(path):
     return path.replace("/", "--")
 
@@ -55,10 +80,14 @@ def file_mode(path):
 
 
 def package(app_id, repository, version, payload, output, key, notes=None, name=None, description=None,
-            requires=None):
+            requires=None, permissions=()):
     validate_source(app_id, repository)
     if requires is not None:
         version_number(requires)
+    permissions = permission_list(permissions)
+    if permissions:
+        # Older Stores do not know the permissions line, so they report that they need an update.
+        requires = newer_store(requires, PERMISSIONS_STORE)
     name = app_id[:40] if name is None else name
     if not re.fullmatch(DISPLAY_NAME, name):
         raise ValueError("Expected a display name of up to 40 simple characters")
@@ -75,6 +104,8 @@ def package(app_id, repository, version, payload, output, key, notes=None, name=
             # A head unit reads this line before the file list, so older Stores can explain
             # that they need an update instead of failing on file types they do not know.
             rows.append(f"requires {requires}")
+        if permissions:
+            rows.append("permissions " + ",".join(permissions))
         header = len(rows)
         total = 0
         destinations = set()
@@ -148,5 +179,8 @@ if __name__ == "__main__":
     parser.add_argument("--notes", type=Path)
     parser.add_argument("--name", help="App name shown when adding this repository in iDrive")
     parser.add_argument("--description", type=Path, help="UTF-8 app description shown before installation (up to 8192 bytes)")
+    parser.add_argument("--permission", action="append", default=[], choices=PERMISSIONS,
+                        help="declare a permission the driver reviews before installation (repeatable)")
     args = parser.parse_args()
-    package(args.app_id, args.repository, args.version, args.payload, args.output, args.signing_key, args.notes, args.name, args.description)
+    package(args.app_id, args.repository, args.version, args.payload, args.output, args.signing_key, args.notes, args.name,
+            args.description, permissions=args.permission)

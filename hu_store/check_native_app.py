@@ -23,12 +23,13 @@ def releases(work, seed, key):
     (payload / "bin").mkdir(parents=True)
     feed = seed / REPO / "releases/latest/download"
     feed.mkdir(parents=True)
-    for v in ("1.0.0", "1.1.0"):
+    # 1.1.0 adds wifi, so its update review shows only that permission.
+    for v, permissions in (("1.0.0", ["network"]), ("1.1.0", ["network", "wifi"])):
         (payload/"bin/reader").write_text(f"#!/bin/sh\necho {v}\n")
         notes = work/"notes"
         notes.write_text(f"Package update {v} for the emulator.\n")
         assets = work/v
-        package(APP, REPO, v, payload, assets, key, notes)
+        package(APP, REPO, v, payload, assets, key, notes, permissions=permissions)
         target = feed if v == "1.0.0" else seed/"new-release"
         target.mkdir(exist_ok=True)
         for f in assets.iterdir():
@@ -49,23 +50,44 @@ def commands(emulator):
     down = "lab_knob_turn -1\n#sleep 2\n"
     up = "lab_knob_turn 1\n#sleep 2\n"
     press = "lab_knob_press\n#sleep 3\n"
-    binpath = f"/opt/entry-store-apps/{APP}/active/bin/reader"
+    top = "lab_knob_turn 1\n#sleep 1\n" * 8  # the dial stops at the first row
+    def review(listed, count=1):
+        return wait("/run/hmi.log", f"EntryStore Sample reader review={listed}", count) + "#screenshot\n"
+    approved = f"/var/local/data/entry-store/permissions/{APP}"
+    offer = f"/run/entry-store-app-offers/{APP}"
+    slots = f"/opt/entry-store-apps/{APP}"
+    binpath = f"{slots}/active/bin/reader"
     feed = f"/export/{REPO}/releases/latest/download"
     return (f"date -u -s '{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}'\n" + network + setup +
             "lab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n" + down*3 +
             wait("/run/dlt-receive.log","Preview for entryPoint of app 'MiniExtensions'") +
             press + wait("/run/dlt-receive.log","recording state 10 for app") +
             down*2 + press + wait("/run/hmi.log","EntryStore Sample reader action=0") +
-            press + result("check") + down*2 + press + result("install") +
-            f'test "$({binpath})" = 1.0.0\n$BB cp /export/new-release/* {feed}/\n' +
-            up*2 + press + result("check", count=2) + down + press +
-            wait("/run/hmi.log","EntryStore notes version=1.1.0 available=1") + "#screenshot\n" +
-            "lab_hardkey_press BACK\n#sleep 4\n" + up*2 + down*3 +
+            press + result("check") + f'test "$($BB cat {offer}/PERMISSIONS)" = network\n' +
+            # Install opens the review on Cancel; leaving installs nothing.
+            down*2 + press + review("network") + press +
+            wait("/run/hmi.log", "EntryStore Sample reader review=cancel") + f"test ! -e {slots}\n" +
+            top + down*2 + press + review("network", 2) +
+            down + press + result("install") +
+            f'test "$({binpath})" = 1.0.0 && test "$($BB cat {approved}/1.0.0)" = network\n' +
+            f"$BB cp /export/new-release/* {feed}/\n" +
+            top + press + result("check", count=2) + f'test "$($BB cat {offer}/NEW_PERMISSIONS)" = wifi\n' +
+            down + press + wait("/run/hmi.log","EntryStore notes version=1.1.0 available=1") + "#screenshot\n" +
+            "lab_hardkey_press BACK\n#sleep 4\n" + top + down*3 +
             f"$BB cp {feed}/bin--reader /tmp/original-reader && $BB cp {feed}/RELEASE_NOTES.txt {feed}/bin--reader\n" +
-            press + result("update",5) + f'test "$({binpath})" = 1.0.0\n' +
-            f"$BB cp /tmp/original-reader {feed}/bin--reader\n" + press + result("update") +
-            f'test "$({binpath})" = 1.1.0\n#screenshot\n' + down + press + result("delete") +
-            f"test ! -e /opt/entry-store-apps/{APP}\n")
+            # The last review ended on Install; a new one still opens on Cancel.
+            press + review("wifi") + press + wait("/run/hmi.log", "EntryStore Sample reader review=cancel", 2) +
+            top + down*3 + press + review("wifi", 2) + down + press + result("update",5) +
+            f'test "$({binpath})" = 1.0.0\n' +
+            f"$BB cp /tmp/original-reader {feed}/bin--reader\n" + top + down*3 + press + review("wifi", 3) +
+            down + press + result("update") +
+            f'test "$({binpath})" = 1.1.0 && test "$($BB cat {approved}/1.1.0)" = network,wifi && '
+            f'test -e {approved}/1.0.0\n#screenshot\n' +
+            # The update keeps 1.0.0 behind previous; the last button on the app screen restores it once.
+            f'test "$($BB readlink {slots}/previous)" = 1.0.0\n' + top + down*7 + press + result("rollback") +
+            f'test "$({binpath})" = 1.0.0 && test ! -e {slots}/previous && test ! -e {slots}/1.1.0\n#screenshot\n' +
+            press + f'test "$($BB readlink {slots}/active)" = 1.0.0\n' +
+            up*3 + press + result("delete") + f"test ! -e {slots} && test ! -e {approved}\n")
 
 
 def main():
@@ -99,7 +121,7 @@ def main():
     for i,line in enumerate(script.read_text().splitlines(),1):
         if line and not line.startswith("#") and results.get(str(i)) != "0":
             raise RuntimeError(f"Failed command {i}: {line}")
-    print("PASS: signed native catalog app installed, previewed, updated and deleted through iDrive")
+    print("PASS: signed native catalog app reviewed, installed, previewed, updated, rolled back and deleted through iDrive")
 
 
 if __name__ == "__main__":

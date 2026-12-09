@@ -38,12 +38,13 @@ def store_layout(package, actions, catalog, repository_actions):
     home_controls = home.find("components")
     ET.SubElement(home_controls, "button", id="2910", model="912", action="900")
     models = app.find("models")
-    for mid in (910, 911, 926, 927):
+    for mid in (910, 911, 926, 927, 929, *range(930, 938)):
         ET.SubElement(models, "raDataModel", id=str(mid))
     labels = {915: "Android Auto", 916: "Check for updates", 917: "Release notes",
               918: "Install", 919: "Update", 920: "Delete", 924: "Description", 928: "No description available",
-              981: "Delete app data"}
-    for mid, tid in ((912, 915), (913, 916), (914, 917), (921, 918), (922, 919), (923, 920), (925, 924), (980, 981)):
+              939: "Cancel", 981: "Delete app data"}
+    for mid, tid in ((912, 915), (913, 916), (914, 917), (921, 918), (922, 919), (923, 920), (925, 924), (938, 939),
+                     (980, 981)):
         ET.SubElement(ET.SubElement(models, "textIdModel", id=str(mid), textId=str(tid)), "synonyms")
     for i, entry in enumerate(e for e in catalog if e["id"] != "android-auto"):
         mid = 4200 + i
@@ -56,10 +57,30 @@ def store_layout(package, actions, catalog, repository_actions):
     controls = ET.SubElement(panel, "components")
     for i, mid in enumerate((910, 911, 927)):
         ET.SubElement(controls, "label", id=str(2911+i), model=str(mid))
-    for action in range(900, 908):
+    # 910 and up are model IDs, so the review's Cancel action is 915.
+    for action in (*range(900, 910), 915):
         ET.SubElement(app.find("actions"), "raAction", id=str(action))
     for i, (mid, action) in enumerate(((913,905),(914,904),(921,901),(922,902),(923,903),(925,906),(980,907))):
         ET.SubElement(controls, "button", id=str(2914+i), model=str(mid), action=str(action))
+    # Last, so the controller paths above keep their positions. Model 929 reads
+    # "Previous version: x" only while a kept slot exists.
+    ET.SubElement(controls, "button", id="2921", model="929", action="908")
+    # Permission review before an install, or before an update that adds permissions. One state per
+    # count of listed permissions keeps the buttons right below the list. Model 930 is the title, 931
+    # the heading, 932-936 one permission each and 937 the confirming button. State 3100+n shows n
+    # rows; event 3110+n opens it and 3120+n moves the focus to its Cancel button, which comes first,
+    # so installing takes a deliberate turn even when the HMI remembers the last focused button.
+    for rows in range(1, 6):
+        ET.SubElement(app.find("events"), "focusEvent", id=str(3110+rows), target=str(3100+rows))
+        review = ET.SubElement(app.find("hmiStates"), "hmiState", id=str(3100+rows), text="Permissions",
+                               textModel="930")
+        review_controls = ET.SubElement(review, "components")
+        base = 3130 + 10*rows
+        for i, mid in enumerate(range(931, 932 + rows)):
+            ET.SubElement(review_controls, "label", id=str(base+i), model=str(mid))
+        ET.SubElement(review_controls, "button", id=str(base+7), model="938", action="915")
+        ET.SubElement(review_controls, "button", id=str(base+8), model="937", action="909")
+        ET.SubElement(app.find("events"), "focusEvent", id=str(3120+rows), target=str(base+7))
     ids = [element.attrib["id"] for element in app.iter() if "id" in element.attrib]
     if len(ids) != len(set(ids)):
         raise ValueError("Overlapping RHMI object IDs")
@@ -92,7 +113,7 @@ def main():
                         help="raw GitHub branch serving the Store-signed runtime app catalog")
     parser.add_argument("--store-public-key", type=Path, default=HERE / "store-release-key.pem",
                         help="public RSA release key in PEM format (defaults to the bundled publisher key)")
-    parser.add_argument("--store-version", default="0.1.1", type=version_number)
+    parser.add_argument("--store-version", default="0.2.0", type=version_number)
     parser.add_argument("--store-release-url", default="https://raw.githubusercontent.com/elsi06/entrynav2_store/beta-channel",
                         help="GitHub beta-channel or latest release asset base URL, or file:///export/... for emulator tests")
     parser.add_argument("--export-store-plugin", type=Path, help="new directory for signing the built plugin")

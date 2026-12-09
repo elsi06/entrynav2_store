@@ -26,7 +26,10 @@ evo::app::AppRunnable poll;
 pid_t child;
 const char *operation;
 bool showAfterCheck;
-char status[96], offered[64];
+char status[96], offered[64], previous[64];
+// The permission review binds its approval to the manifest digest it showed.
+int reviewAction;
+char reviewDigest[72];
 
 void text(unsigned id, const char *s) {
     unsigned short value[160] = {};
@@ -40,15 +43,22 @@ void metadataPath(char *path, size_t capacity, const char *name) {
     else
         snprintf(path, capacity, "/run/entry-store-app-offers/%s/%s", selected->id, name);
 }
-void redraw() {
-    char path[192], installed[64] = {}, label[160];
+void slotLink(char *value, size_t capacity, const char *name) {
+    char path[192];
     if (selected == catalog)
-        snprintf(path, sizeof(path), "/opt/entry-store-aa/active");
+        snprintf(path, sizeof(path), "/opt/entry-store-aa/%s", name);
     else
-        snprintf(path, sizeof(path), "/opt/entry-store-apps/%s/active", selected->id);
-    ssize_t n = readlink(path, installed, sizeof(installed) - 1);
-    if (n > 0)
-        installed[n] = 0;
+        snprintf(path, sizeof(path), "/opt/entry-store-apps/%s/%s", selected->id, name);
+    ssize_t n = readlink(path, value, capacity - 1);
+    value[n > 0 ? n : 0] = 0;
+}
+void redraw() {
+    char path[192], installed[64], label[160];
+    slotLink(installed, sizeof(installed), "active");
+    // store-install keeps one replaced slot behind this link for a manual rollback.
+    slotLink(previous, sizeof(previous), "previous");
+    if (!strcmp(previous, installed))
+        previous[0] = 0;
     metadataPath(path, sizeof(path), "VERSION");
     offered[0] = 0;
     FILE *f = fopen(path, "r");
@@ -63,6 +73,66 @@ void redraw() {
     snprintf(label, sizeof(label), "Available: %s", *offered ? offered : "check for updates");
     text(911, label);
     text(927, status);
+    if (*previous)
+        snprintf(label, sizeof(label), "Previous version: %s", previous);
+    else
+        snprintf(label, sizeof(label), "No previous version");
+    text(929, label);
+}
+bool readLine(const char *name, char *value, size_t capacity) {
+    char path[192];
+    metadataPath(path, sizeof(path), name);
+    value[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    bool ok = fgets(value, capacity, f) != nullptr;
+    fclose(f);
+    value[strcspn(value, "\r\n")] = 0;
+    return ok;
+}
+const char *permissionText(const char *name) {
+    static const struct {
+        const char *name, *text;
+    } known[] = {
+        {"background", "Background: runs without its screen"},
+        {"network", "Network: own internet connections"},
+        {"system-files", "System files: writes outside app data"},
+        {"vehicle-bus", "Vehicle bus: car messages, diagnostics"},
+        {"wifi", "Wi-Fi: reads or changes Wi-Fi settings"},
+    };
+    for (const auto &entry : known)
+        if (!strcmp(entry.name, name))
+            return entry.text;
+    return name;
+}
+// Shows what the offered package declares, or returns false when there is nothing to review:
+// an install without permissions, or an update that adds none.
+bool openReview(int action) {
+    char list[160], digest[72];
+    if (selected->upstream || !readLine("digest", digest, sizeof(digest)) || !*digest ||
+        !readLine(action == 902 ? "NEW_PERMISSIONS" : "PERMISSIONS", list, sizeof(list)) || !*list)
+        return false;
+    snprintf(reviewDigest, sizeof(reviewDigest), "%s", digest);
+    reviewAction = action;
+    fprintf(stderr, "EntryStore %s review=%s\n", selected->name, list);
+    char title[160];
+    snprintf(title, sizeof(title), "Permissions: %s", selected->name);
+    text(930, title);
+    text(931, action == 902 ? "The update also uses (declared):" : "This app uses (declared):");
+    text(937, action == 902 ? "Update" : "Install");
+    unsigned rows = 0;
+    char *rest = list;
+    for (char *name; (name = strtok_r(rest, ",", &rest)) && rows < 5; ++rows)
+        text(932 + rows, permissionText(name));
+    if (!rows) {
+        reviewAction = 0;
+        return false;
+    }
+    // The layout has one review state per row count; the second event focuses its Cancel button.
+    instance->triggerEvent(3110 + rows);
+    instance->triggerEvent(3120 + rows);
+    return true;
 }
 void openNotes() {
     char path[192];
@@ -71,6 +141,7 @@ void openNotes() {
 }
 void open(const App *app) {
     selected = app;
+    reviewAction = 0;
     snprintf(status, sizeof(status), "%s", child && !strcmp(selected->id, runningId) ? "Working..." : "");
     instance->triggerEvent(6900);
     redraw();
@@ -101,7 +172,11 @@ void finished(void *) {
         return;
     }
     const char *message = "Operation failed";
-    if (code == 0) {
+    if (!strcmp(operation, "rollback")) {
+        message = code == 0 ? "Previous version restored. Restart HMI to load." :
+                  code == 3 ? "Managed outside this source" :
+                  code == 4 ? "No previous version" : "Rollback failed";
+    } else if (code == 0) {
         if (!strcmp(operation, "check"))
             message = "Release available";
         else if (!strcmp(operation, "delete"))
@@ -124,11 +199,16 @@ void finished(void *) {
         message = "Managed outside this source";
     else if (code == 10)
         message = "Store update required";
+    else if (code == 11)
+        message = "Release withdrawn";
+    else if (code == 12)
+        message = "Withdrawn: use Previous version";
     snprintf(status, sizeof(status), "%s", message);
     redraw();
     if (showAfterCheck && (code == 0 || code == 2))
         openNotes();
 }
+bool run(int action, const char *digest);
 template <int action> bool manage(void *, const bmw::Parcel &) {
     if (child)
         return true;
@@ -151,6 +231,12 @@ template <int action> bool manage(void *, const bmw::Parcel &) {
         redraw();
         return true;
     }
+    if ((action == 901 || action == 902) && *offered && openReview(action))
+        return true;
+    return run(action, nullptr);
+}
+bool run(int action, const char *digest) {
+    const char *directory = appToolDirectory();
     operation = action == 906 ? "description" : action == 907 ? "purge" : action == 901 ? "install" :
                 action == 902 ? "update" : action == 903 ? "delete" : "check";
     const bool needsOffer = action == 901 || action == 902;
@@ -162,19 +248,72 @@ template <int action> bool manage(void *, const bmw::Parcel &) {
     char path[192];
     snprintf(path, sizeof(path), "%s/%s", directory ? directory : "",
              selected->upstream ? "aa-upstream" : selected == &userApp ? "store-native-user" : "store-native");
-    const char *args[] = {path, operation, nullptr, nullptr, nullptr, nullptr};
+    const char *args[] = {path, operation, nullptr, nullptr, nullptr, nullptr, nullptr};
     size_t i = 2;
     if (!selected->upstream) {
         args[i++] = selected->id;
         args[i++] = selected->repository;
     }
-    if (needsOffer)
-        args[i] = offered;
+    if (needsOffer) {
+        args[i++] = offered;
+        if (digest && !selected->upstream)
+            args[i] = digest;
+    }
     pid_t pid;
     if (!directory || posix_spawn(&pid, path, nullptr, nullptr, const_cast<char **>(args), environ)) {
         snprintf(status, sizeof(status), "Could not start app manager");
     } else {
         child = pid;
+        snprintf(runningId, sizeof(runningId), "%s", selected->id);
+        snprintf(runningName, sizeof(runningName), "%s", selected->name);
+        snprintf(status, sizeof(status), "Working...");
+        evo::app::postRunnable(instance, poll, 400);
+    }
+    redraw();
+    return true;
+}
+bool confirmReview(void *, const bmw::Parcel &) {
+    if (child || !reviewAction)
+        return true;
+    const int action = reviewAction;
+    reviewAction = 0;
+    instance->triggerEvent(6900);
+    char digest[72];
+    // A check after the review replaced the offer: the driver has not seen its permissions.
+    if (!readLine("digest", digest, sizeof(digest)) || strcmp(digest, reviewDigest)) {
+        snprintf(status, sizeof(status), "Check for updates again");
+        redraw();
+        return true;
+    }
+    return run(action, reviewDigest);
+}
+bool cancelReview(void *, const bmw::Parcel &) {
+    reviewAction = 0;
+    fprintf(stderr, "EntryStore %s review=cancel\n", selected->name);
+    instance->triggerEvent(6900);
+    snprintf(status, sizeof(status), "Not installed");
+    redraw();
+    return true;
+}
+bool rollback(void *, const bmw::Parcel &) {
+    if (child)
+        return true;
+    if (!*previous) {
+        snprintf(status, sizeof(status), "No previous version");
+        redraw();
+        return true;
+    }
+    // The installer swaps the kept slot back with its own ownership and lock checks.
+    const char *directory = appToolDirectory();
+    char path[192];
+    snprintf(path, sizeof(path), "%s/store-install", directory ? directory : "");
+    const char *args[] = {path, "rollback", selected->id, selected->repository, nullptr};
+    pid_t pid;
+    if (!directory || posix_spawn(&pid, path, nullptr, nullptr, const_cast<char **>(args), environ)) {
+        snprintf(status, sizeof(status), "Could not start app manager");
+    } else {
+        child = pid;
+        operation = "rollback";
         snprintf(runningId, sizeof(runningId), "%s", selected->id);
         snprintf(runningName, sizeof(runningName), "%s", selected->name);
         snprintf(status, sizeof(status), "Working...");
@@ -204,4 +343,7 @@ void registerAndroidAuto(bmw::PluginApp *app) {
     addAction(app, 905, manage<905>);
     addAction(app, 906, manage<906>);
     addAction(app, 907, manage<907>);
+    addAction(app, 908, rollback);
+    addAction(app, 909, confirmReview);
+    addAction(app, 915, cancelReview);
 }

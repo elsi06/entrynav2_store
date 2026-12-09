@@ -8,8 +8,17 @@ import subprocess
 import tempfile
 
 from app_package import (DISPLAY_NAME, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, TARGET, destination,
-                         package, validate_source)
+                         package, permission_list, validate_source)
 from store_release import version_number
+
+# Optional fields per publisher schema. Fields outside this list and the required ones are errors.
+# Schema 3 adds permissions. A new package field that the head unit must understand also raises
+# the package's requires line.
+OPTIONAL_FIELDS = {
+    1: {"description", "release_notes"},
+    2: {"description", "release_notes", "min_store_version"},
+    3: {"description", "release_notes", "min_store_version", "permissions"},
+}
 
 
 def unique_fields(pairs):
@@ -45,9 +54,9 @@ def load_manifest(root, repository=None):
     required = {"schema", "id", "name", "repository", "target", "files"}
     if not isinstance(manifest, dict):
         raise ValueError("Publisher manifest must be an object")
-    if type(manifest.get("schema")) is not int or manifest["schema"] not in (1, 2):
-        raise ValueError("Unsupported publisher schema (expected integer 1 or 2)")
-    optional = {"description", "release_notes"} | ({"min_store_version"} if manifest["schema"] == 2 else set())
+    if type(manifest.get("schema")) is not int or manifest["schema"] not in OPTIONAL_FIELDS:
+        raise ValueError("Unsupported publisher schema (expected integer 1, 2 or 3)")
+    optional = OPTIONAL_FIELDS[manifest["schema"]]
     missing = required - manifest.keys()
     unknown = manifest.keys() - required - optional
     if missing or unknown:
@@ -56,6 +65,10 @@ def load_manifest(root, repository=None):
         if not isinstance(manifest["min_store_version"], str):
             raise ValueError("min_store_version must be a major.minor.patch string")
         version_number(manifest["min_store_version"])
+    if "permissions" in manifest:
+        if not isinstance(manifest["permissions"], list):
+            raise ValueError("permissions must be a list of names")
+        permission_list(manifest["permissions"])
     if not all(isinstance(manifest[field], str) for field in ("id", "name", "repository", "target")):
         raise ValueError("Publisher identity, name and target must be strings")
     validate_source(manifest["id"], manifest["repository"])
@@ -115,7 +128,7 @@ def run(root, version, repository=None, output=None, signing_key=None):
                             "rsa_keygen_bits:2048", "-out", signing_key], check=True, stderr=subprocess.DEVNULL)
         package(manifest["id"], manifest["repository"], version, payload, output, signing_key,
                 notes=text_files.get("release_notes"), name=manifest["name"], description=text_files.get("description"),
-                requires=manifest.get("min_store_version"))
+                requires=manifest.get("min_store_version"), permissions=manifest.get("permissions", ()))
     return manifest["id"]
 
 

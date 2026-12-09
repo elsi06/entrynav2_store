@@ -1,4 +1,5 @@
-/* Common lifecycle for locally verified app payloads. Only current changes at activation. */
+/* Common lifecycle for locally verified app payloads. Only current changes at activation.
+   The slot it replaces stays behind the previous link for one manual rollback. */
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -10,6 +11,7 @@
 #include <strings.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #ifndef STORE_FS_ROOT
@@ -18,6 +20,9 @@
 #define BASE STORE_FS_ROOT "/opt/entry-store-apps"
 #define DATA STORE_FS_ROOT "/var/local/data/entry-store-apps"
 #define MAX_FILES 256
+#define SLOT_BYTES (64U * 1024 * 1024)
+/* Free space left on the slot filesystem after staging, for HMI logs and caches. */
+#define RESERVE_BYTES (16ULL * 1024 * 1024)
 #define SHARE_DIRS 3
 #define AA STORE_FS_ROOT "/opt/entry-store-aa"
 #define AA_SOURCE "Jiraiya43/EntryNav2-Android-Auto"
@@ -27,10 +32,10 @@
 #define PLUGINS STORE_FS_ROOT "/opt/hmi/data/ro/Plugins/"
 #define LOCK STORE_FS_ROOT "/run/entry-store-install.lock"
 typedef char Path[PATH_MAX];
-enum { FAIL = 1, NOT_NEWER = 2, FOREIGN = 3 };
+enum { FAIL = 1, NOT_NEWER = 2, FOREIGN = 3, NO_PREVIOUS = 4 };
 static const char *id, *source;
 static int aa;
-static Path root, active, owner, plugin, bin, data;
+static Path root, active, previous, owner, plugin, bin, data;
 
 static void join(Path out, const char *a, const char *b) {
     if (snprintf(out, PATH_MAX, "%s/%s", a, b) >= PATH_MAX)
@@ -209,6 +214,52 @@ static int read_active(char *version) {
     join(slot, root, version);
     return valid_version(version) && directory(slot);
 }
+/* The kept slot, or "" when there is none. A link left pointing at the active
+   version by an interrupted rollback counts as none. */
+static void read_previous(char *version, const char *current) {
+    ssize_t n = readlink(previous, version, 81);
+    Path slot;
+    if (n < 1 || n > 80)
+        goto none;
+    version[n] = 0;
+    join(slot, root, version);
+    if (valid_version(version) && directory(slot) && strcmp(version, current))
+        return;
+none:
+    version[0] = 0;
+}
+static int has_entries(const char *p) {
+    DIR *d = opendir(p);
+    if (!d)
+        return 0;
+    struct dirent *e;
+    int found = 0;
+    while (!found && (e = readdir(d)))
+        found = strcmp(e->d_name, ".") && strcmp(e->d_name, "..");
+    closedir(d);
+    return found;
+}
+/* Before staging, keep only the active slot: at most two slots exist at any time. */
+static int prune(const char *keep) {
+    Path tmp;
+    join(tmp, root, "previous.next");
+    if (!remove_link(previous) || !remove_link(tmp))
+        return 0;
+    DIR *d = opendir(root);
+    if (!d)
+        return 0;
+    struct dirent *e;
+    int ok = 1;
+    while (ok && (e = readdir(d))) {
+        if (!valid_version(e->d_name) || !strcmp(e->d_name, keep))
+            continue;
+        Path slot;
+        join(slot, root, e->d_name);
+        ok = remove_tree(slot);
+    }
+    closedir(d);
+    return ok;
+}
 /* The original beta had two known slots and no owner file. Recognize only
    that layout, with both launch paths resolving through its active link. */
 static int legacy(const char *v) {
@@ -319,7 +370,15 @@ static int stage(const char *src, const char *version, int *has_plugin) {
     if (!directory(src) || !remove_tree(tmp) || mkdir(tmp, 0755))
         return 0;
     int count = 0;
-    size_t budget = 64U * 1024 * 1024;
+    size_t budget = SLOT_BYTES;
+    struct statvfs fs;
+    if (statvfs(root, &fs))
+        return 0;
+    unsigned long long space = (unsigned long long)fs.f_bavail * fs.f_frsize;
+    if (space <= RESERVE_BYTES)
+        return 0;
+    if (space - RESERVE_BYTES < budget)
+        budget = (size_t)(space - RESERVE_BYTES);
     const char *groups[] = {"bin", "plugin"};
     for (int i = 0; i < 2; i++) {
         Path a, b;
@@ -352,6 +411,27 @@ static int uninstall(void) {
     }
     return remove_tree(retired);
 }
+/* Point active at a slot that already exists, with next + sync + rename. */
+static int activate(const char *version, int has_plugin) {
+    Path next;
+    join(next, root, "next");
+    if ((aa && !expose(bin, "bin")) || (has_plugin && !expose(plugin, "plugin")) ||
+        !remove_link(next) || symlink(version, next))
+        return 0;
+    sync();
+    if (rename(next, active))
+        return 0;
+    sync();
+    return has_plugin || remove_link(plugin);
+}
+static int keep_previous(const char *version) {
+    Path next;
+    join(next, root, "previous.next");
+    if (!remove_link(next) || symlink(version, next) || rename(next, previous))
+        return 0;
+    sync();
+    return 1;
+}
 int main(int argc, char **argv) {
     umask(022);
     if (argc == 4 && !strcmp(argv[1], "compare")) {
@@ -365,8 +445,8 @@ int main(int argc, char **argv) {
     id = argv[2];
     source = argv[3];
     int status = !strcmp(op, "status"), del = !strcmp(op, "delete"), purge = !strcmp(op, "purge"),
-        install = !strcmp(op, "install"), update = !strcmp(op, "update");
-    if (argc == 4 ? !(status || del || purge) : !(install || update))
+        install = !strcmp(op, "install"), update = !strcmp(op, "update"), back = !strcmp(op, "rollback");
+    if (argc == 4 ? !(status || del || purge || back) : !(install || update))
         return FAIL;
     const char *slash = strchr(source, '/');
     if (!part(id, strlen(id)) || !slash || !part(source, slash - source) ||
@@ -381,6 +461,7 @@ int main(int argc, char **argv) {
     else
         join(root, BASE, id);
     join(active, root, "active");
+    join(previous, root, "previous");
     join(owner, root, "owner");
     join(plugin, PLUGINS, aa ? "EntryAad" : id);
     join(data, DATA, id);
@@ -418,11 +499,16 @@ int main(int argc, char **argv) {
     }
     if (del && !exists)
         return 0;
+    char before[82] = "";
+    if (*current)
+        read_previous(before, current);
+    if (back && !*before)
+        return NO_PREVIOUS;
     if (update && !*current)
         return FAIL;
     if (install && *current)
         return FAIL;
-    if (!del) {
+    if (!del && !back) {
         if (!valid_version(argv[4]))
             return FAIL;
         if (update && compare(argv[4], current) <= 0)
@@ -433,33 +519,48 @@ int main(int argc, char **argv) {
     if (!owned() && !write_owner(root))
         return FAIL;
     if (del) {
+        /* Removes the active and the kept slot together with the root. */
         if (!uninstall())
             return FAIL;
         sync();
         return 0;
     }
+    if (back) {
+        /* The abandoned version is removed, so a second rollback finds nothing to restore.
+           App data is not rolled back. */
+        Path slot, dir;
+        join(slot, root, before);
+        join(dir, slot, "plugin");
+        if (!activate(before, has_entries(dir)) || !remove_link(previous))
+            return FAIL;
+        sync();
+        join(slot, root, current);
+        if (!remove_tree(slot))
+            perror("removing abandoned app slot");
+        sync();
+        return 0;
+    }
     int has_plugin = 0;
-    if (!stage(argv[5], argv[4], &has_plugin))
+    Path tmp;
+    join(tmp, root, ".stage");
+    if (!prune(current))
         return FAIL;
+    sync();
+    if (!stage(argv[5], argv[4], &has_plugin)) {
+        remove_tree(tmp);
+        return FAIL;
+    }
     /* A private, persistent data directory, kept outside the versioned slots. */
     if (!aa && (!make_dir(DATA, 0755) || !make_dir(data, 0700)))
         return FAIL;
-    Path next;
-    join(next, root, "next");
-    if ((aa && !expose(bin, "bin")) || (has_plugin && !expose(plugin, "plugin")) ||
-        !remove_link(next) || symlink(argv[4], next))
+    if (!activate(argv[4], has_plugin))
         return FAIL;
-    sync();
-    if (rename(next, active))
-        return FAIL;
-    sync();
-    if (!has_plugin && !remove_link(plugin))
-        return FAIL;
-    if (*current) {
-        Path previous;
-        join(previous, root, current);
-        if (!remove_tree(previous))
-            perror("removing previous app slot");
+    if (*current && !keep_previous(current)) {
+        Path slot;
+        join(slot, root, current);
+        perror("keeping previous app slot");
+        remove_link(previous);
+        remove_tree(slot);
     }
     return 0;
 }
