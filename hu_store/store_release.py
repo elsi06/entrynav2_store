@@ -23,15 +23,18 @@ NOTES = "RELEASE_NOTES.txt"
 MAX_NOTES_BYTES = 8192
 
 
-def release_notes(path):
-    with path.open("rb") as source:
-        raw = source.read(MAX_NOTES_BYTES + 1)
+def readable_text(raw, label):
     if len(raw) > MAX_NOTES_BYTES:
-        raise ValueError("Release notes exceed 8192 bytes")
+        raise ValueError(f"{label} exceeds 8192 bytes")
     text = raw.decode("utf-8").replace("\r\n", "\n")
     if not text.strip() or any(c not in "\n\t" and (ord(c) < 32 or 127 <= ord(c) <= 159) for c in text):
-        raise ValueError("Release notes must contain readable UTF-8 text")
+        raise ValueError(f"{label} must contain readable UTF-8 text")
     return text.encode("utf-8")
+
+
+def release_notes(path):
+    with path.open("rb") as source:
+        return readable_text(source.read(MAX_NOTES_BYTES + 1), "Release notes")
 
 
 def package(plugin, output, version, signing_key, notes=None):

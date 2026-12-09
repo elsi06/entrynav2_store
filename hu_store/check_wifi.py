@@ -13,6 +13,32 @@ import re
 HERE = Path(__file__).resolve().parent
 
 
+def prepare_wifi_test(temp, emulator, hosts=()):
+    """Create the two-radio WPA2 test network shared with the live release test."""
+    from wlan_modules import stage
+    from kernel_modules import VERSION
+    from build import arm_compiler
+    work = emulator / "build/android-auto"
+    seed = temp/"seed"
+    seed.mkdir()
+    name = f"linux-modules-{VERSION}-arm64.deb"
+    (temp/name).symlink_to(work/name)
+    stage(temp, seed, work/"verified-radio-modules")
+    subprocess.run([*arm_compiler(), HERE/"test_dns.c", "-o",seed/"test-dns"],check=True)
+    subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","2",
+                    "-subj","/CN=api.github.com","-addext","subjectAltName=" + ",".join("DNS:" + h for h in ("api.github.com", "github.com", *hosts)),
+                    "-keyout",seed/"lab.key","-out",seed/"lab.crt"],check=True,stderr=subprocess.DEVNULL)
+    key = hashlib.pbkdf2_hmac("sha1", b"aaaaaaaa", b"StoreLab", 4096,32).hex()
+    (seed/"zen").write_bytes(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+    (seed/"psk").write_text(key+"\n")
+    (seed/"ap.conf").write_text("interface=wlan1\ndriver=nl80211\nssid=StoreLab\nhw_mode=g\nchannel=1\n"
+                                "wpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=aaaaaaaa\n")
+    (seed/"dhcp.conf").write_text("interface wlan1\nstart 192.0.2.20\nend 192.0.2.21\n"
+                "option subnet 255.255.255.0\noption router 192.0.2.1\noption dns 198.51.100.10\n"
+                "lease_file /tmp/store-leases\npidfile /tmp/store-dhcp.pid\n")
+    return seed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
@@ -29,31 +55,11 @@ def main():
     emulator = args.emulator.resolve()
     sys.path[:0] = [str(emulator), str(emulator/"android_auto"), str(emulator/"android_auto/tests")]
     import product_vm
-    from wlan_modules import stage
-    from kernel_modules import VERSION
-    from build import arm_compiler
     output = args.output.resolve()
     output.mkdir(parents=True)
-    work = emulator / "build/android-auto"
     with tempfile.TemporaryDirectory(dir=output) as directory:
         temp = Path(directory)
-        seed = temp/"seed"
-        seed.mkdir()
-        name = f"linux-modules-{VERSION}-arm64.deb"
-        (temp/name).symlink_to(work/name)
-        stage(temp, seed, work/"verified-radio-modules")
-        subprocess.run([*arm_compiler(), HERE/"test_dns.c", "-o",seed/"test-dns"],check=True)
-        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","2",
-                        "-subj","/CN=api.github.com","-addext","subjectAltName=DNS:api.github.com",
-                        "-keyout",seed/"lab.key","-out",seed/"lab.crt"],check=True,stderr=subprocess.DEVNULL)
-        key = hashlib.pbkdf2_hmac("sha1", b"aaaaaaaa", b"StoreLab", 4096,32).hex()
-        (seed/"zen").write_bytes(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nOK")
-        (seed/"psk").write_text(key+"\n")
-        (seed/"ap.conf").write_text("interface=wlan1\ndriver=nl80211\nssid=StoreLab\nhw_mode=g\nchannel=1\n"
-                                    "wpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=aaaaaaaa\n")
-        (seed/"dhcp.conf").write_text("interface wlan1\nstart 192.0.2.20\nend 192.0.2.21\n"
-                    "option subnet 255.255.255.0\noption router 192.0.2.1\noption dns 198.51.100.10\n"
-                    "lease_file /tmp/store-leases\npidfile /tmp/store-dhcp.pid\n")
+        seed = prepare_wifi_test(temp, emulator)
         script = output/"commands"
         clock = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         wifi_commands = (HERE/"wifi-test.cmds").read_text()

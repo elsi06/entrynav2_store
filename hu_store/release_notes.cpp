@@ -20,7 +20,8 @@ struct Row { size_t start, length; };
 unsigned short content[MaxBytes + 1];
 Row rows[MaxBytes / 2 + 1];
 size_t count, page;
-char release[48];
+char readerHeading[48];
+bool description;
 
 bool decode(const unsigned char *bytes, size_t length) {
     size_t used = 0, i = 0;
@@ -70,16 +71,16 @@ bool decode(const unsigned char *bytes, size_t length) {
 }
 
 bool load(const char *path, bool versionHeader) {
-    if (!*release || !path) return false;
+    if (!*readerHeading || !path) return false;
     FILE *file = fopen(path, "rb");
     if (!file) return false;
-    char first[sizeof(release) + 2];
+    char first[sizeof(readerHeading) + 2];
     bool match = true;
     if (versionHeader) {
         match = fgets(first, sizeof(first), file) != nullptr;
         if (match) {
             first[strcspn(first, "\r\n")] = 0;
-            match = !strcmp(first, release);
+            match = !strcmp(first, readerHeading);
         }
     }
     unsigned char bytes[MaxBytes + 1];
@@ -92,14 +93,14 @@ bool load(const char *path, bool versionHeader) {
 void render(bmw::PluginApp *app) {
     char heading[80] = {};
     size_t pages = (count + PageSize - 1) / PageSize;
-    if (pages > 1) snprintf(heading, sizeof(heading), "%s   (%u/%u)", release,
+    if (pages > 1) snprintf(heading, sizeof(heading), "%s   (%u/%u)", readerHeading,
                            unsigned(page + 1), unsigned(pages));
-    else snprintf(heading, sizeof(heading), "%s", release);
-    fprintf(stderr, "EntryStore notes page=%u/%u\n", unsigned(page+1), unsigned(pages ? pages : 1));
+    else snprintf(heading, sizeof(heading), "%s", readerHeading);
+    fprintf(stderr, "EntryStore %s page=%u/%u\n", description ? "description" : "notes", unsigned(page+1), unsigned(pages ? pages : 1));
     unsigned short title[80] = {};
     for (size_t i = 0; heading[i]; ++i) title[i] = static_cast<unsigned char>(heading[i]);
     app->updateModel(970, bmw::BasicString<unsigned short>(title));
-    app->updateModel(974, bmw::TextID(count ? 938 : 964));
+    app->updateModel(974, bmw::TextID(count ? 938 : description ? 928 : 964));
     for (size_t i = 0; i < PageSize; ++i) {
         unsigned short line[Width + 1] = {};
         const size_t index = page * PageSize + i;
@@ -113,16 +114,30 @@ template<int direction> bool turn(void *owner, const bmw::Parcel &) {
     render(static_cast<bmw::PluginApp *>(owner));
     return true;
 }
-}
 
-void showReleaseNotes(bmw::PluginApp *app, const char *version, const char *path, bool versionHeader) {
-    snprintf(release, sizeof(release), "%s", version ? version : "");
+bool openReader(bmw::PluginApp *app, const char *heading, const char *path, bool versionHeader) {
+    snprintf(readerHeading, sizeof(readerHeading), "%s", heading ? heading : "");
     count = page = 0;
     bool available = load(path, versionHeader);
     if (!available) count = 0;
+    app->updateModel(977, bmw::TextID(description ? 924 : 963));
+    app->updateModel(975, bmw::TextID(description ? 967 : 965));
+    app->updateModel(976, bmw::TextID(description ? 968 : 966));
     app->triggerEvent(6960);
     render(app);
-    fprintf(stderr, "EntryStore notes version=%s available=%d\n", release, available);
+    return available;
+}
+}
+
+void showReleaseNotes(bmw::PluginApp *app, const char *version, const char *path, bool versionHeader) {
+    description = false;
+    bool available = openReader(app, version, path, versionHeader);
+    fprintf(stderr, "EntryStore notes version=%s available=%d\n", readerHeading, available);
+}
+void showAppDescription(bmw::PluginApp *app, const char *id, const char *name, const char *path) {
+    description = true;
+    bool available = openReader(app, name, path, false);
+    fprintf(stderr, "EntryStore description app=%s available=%d\n", id, available);
 }
 void registerReleaseNotes(bmw::PluginApp *app) {
     evo::app::addAction(app, 960, turn<1>);

@@ -1,140 +1,349 @@
-// Two signed offline releases, installed on the emulator's private writable disk.
-#define _GLIBCXX_USE_CXX11_ABI 0
 #include "bmw_framework.hpp"
 #include "release_notes.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
-#include <string>
-#include <vector>
 
-extern "C" unsigned char* SHA256(const unsigned char*, size_t, unsigned char*);
+extern char **environ;
+const char *appToolDirectory();
+
 namespace {
-using std::string;
-const char rootPath[] = "/opt/entry-store-aa";
-#define root string(rootPath)
-#define active (root + "/active")
-#define cache string("/opt/mini-extensions/aa-cache/")
-const char *bin = "/opt/aa", *plugin = "/opt/hmi/data/ro/Plugins/EntryAad";
-const char *first = "0.13.0-rc.23", *latest = "1.0.0";
-struct File { const char *version, *group, *name; int mode; const char *digest; };
-const File files[] = {
-#include "aa_files.inc"
+struct App {
+    const char *id, *name, *repository;
+    bool upstream;
 };
-
-struct Notes { const char *version, *digest; };
-const Notes releaseNotes[] = {
-#include "aa_notes.inc"
+const App catalog[] = {
+#include "app_entries.inc"
 };
+char userId[49], userName[96], userRepository[192], runningId[49], runningName[96];
+const App userApp = {userId, userName, userRepository, false};
+const App *selected = catalog;
+bmw::PluginApp *instance;
+evo::app::AppRunnable poll;
+pid_t child;
+const char *operation;
+bool showAfterCheck;
+char status[96], offered[64], previous[64];
+// The permission review binds its approval to the manifest digest it showed.
+int reviewAction;
+char reviewDigest[72];
 
-string linkValue(const string& path) {
-    char buf[256];
-    const ssize_t n = readlink(path.c_str(), buf, sizeof(buf));
-    return n > 0 ? string(buf, n) : "";
+void text(unsigned id, const char *s) {
+    unsigned short value[160] = {};
+    for (size_t i = 0; s[i] && i < 159; ++i)
+        value[i] = static_cast<unsigned char>(s[i]);
+    instance->updateModel(id, bmw::BasicString<unsigned short>(value));
 }
-bool absent(const string& path) {
-    struct stat st;
-    return lstat(path.c_str(), &st) < 0 && errno == ENOENT;
+void metadataPath(char *path, size_t capacity, const char *name) {
+    if (selected->upstream)
+        snprintf(path, capacity, "/run/entry-store-aa/current/%s", name);
+    else
+        snprintf(path, capacity, "/run/entry-store-app-offers/%s/%s", selected->id, name);
 }
-bool compatibleLink(const string& path, const char* group) {
-    return absent(path) || linkValue(path) == active + "/" + group;
+void slotLink(char *value, size_t capacity, const char *name) {
+    char path[192];
+    if (selected == catalog)
+        snprintf(path, sizeof(path), "/opt/entry-store-aa/%s", name);
+    else
+        snprintf(path, sizeof(path), "/opt/entry-store-apps/%s/%s", selected->id, name);
+    ssize_t n = readlink(path, value, capacity - 1);
+    value[n > 0 ? n : 0] = 0;
 }
-bool removeFile(const string& path) { return !unlink(path.c_str()) || errno == ENOENT; }
-bool removeDir(const string& path) { return !rmdir(path.c_str()) || errno == ENOENT; }
-
-bool cleanup(const string& slot, const char *version) {
-    for (const File& f : files)
-        if (!strcmp(f.version,version) && !removeFile(slot+"/"+f.group+"/"+f.name)) return false;
-    return removeDir(slot+"/bin") && removeDir(slot+"/plugin") && removeDir(slot);
-}
-bool readVerified(const string& src, const char* digest, std::vector<unsigned char>& bytes) {
-    FILE* input = fopen(src.c_str(),"rb");
-    if (!input) return false;
-    unsigned char block[8192];
-    size_t n;
-    while ((n=fread(block,1,sizeof(block),input)) && bytes.size()<2*1024*1024)
-        bytes.insert(bytes.end(),block,block+n);
-    bool ok = feof(input) && !ferror(input) && !bytes.empty();
-    fclose(input);
-    if (!ok) return false;
-    unsigned char hash[32];
-    char hex[65];
-    SHA256(bytes.data(),bytes.size(),hash);
-    for(int i=0;i<32;++i) snprintf(hex+2*i,3,"%02x",hash[i]);
-    return !strcmp(hex, digest);
-}
-bool copyFile(const File& f, const string& slot) {
-    std::vector<unsigned char> bytes;
-    if (!readVerified(cache + f.version + "/" + f.name, f.digest, bytes)) return false;
-    string target=slot+"/"+f.group+"/"+f.name;
-    int fd=open(target.c_str(),O_WRONLY|O_CREAT|O_EXCL,f.mode);
-    if(fd<0) return false;
-    bool ok = !fchmod(fd,f.mode) && write(fd,bytes.data(),bytes.size())==(ssize_t)bytes.size() && !fsync(fd);
-    return close(fd)==0 && ok;
-}
-bool expose(const string& path,const char* group) {
-    string target=active+"/"+group;
-    return linkValue(path)==target || !symlink(target.c_str(),path.c_str());
-}
-bool change(int action) {
-    const string current=linkValue(active);
-    if (!compatibleLink(bin,"bin") || !compatibleLink(plugin,"plugin")) return false;
-    if (!current.empty() && current!=first && current!=latest) return false;
-    if (action==3) {
-        if (!removeFile(active) || !removeFile(bin) || !removeFile(plugin)) return false;
-        return cleanup(root+"/"+first,first) && cleanup(root+"/"+latest,latest)
-            && removeFile(root+"/next") && removeDir(root);
+void redraw() {
+    char path[192], installed[64], label[160];
+    slotLink(installed, sizeof(installed), "active");
+    // store-install keeps one replaced slot behind this link for a manual rollback.
+    slotLink(previous, sizeof(previous), "previous");
+    if (!strcmp(previous, installed))
+        previous[0] = 0;
+    metadataPath(path, sizeof(path), "VERSION");
+    offered[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fgets(offered, sizeof(offered), f))
+            offered[strcspn(offered, "\r\n")] = 0;
+        fclose(f);
     }
-    const char* version=action==1 && absent(cache+latest) ? first : latest;
-    if ((action==1 && !absent(active)) || (action==2 && current!=first)) return false;
-    if (mkdir(root.c_str(),0755) && errno!=EEXIST) return false;
-    const string slot=root+"/"+version;
-    if (!cleanup(slot,version) || mkdir(slot.c_str(),0755) || mkdir((slot+"/bin").c_str(),0755)
-        || mkdir((slot+"/plugin").c_str(),0755)) return false;
-    for(const File& f:files)
-        if (!strcmp(f.version,version) && !copyFile(f,slot)) { cleanup(slot,version); return false; }
-    const string next=root+"/next";
-    if (!expose(bin,"bin") || !expose(plugin,"plugin") || !removeFile(next)
-        || symlink(version,next.c_str()) || rename(next.c_str(),active.c_str())) return false;
-    sync();
+    text(926, selected->name);
+    snprintf(label, sizeof(label), "Installed: %s", *installed ? installed : "none managed");
+    text(910, label);
+    snprintf(label, sizeof(label), "Available: %s", *offered ? offered : "check for updates");
+    text(911, label);
+    text(927, status);
+    if (*previous)
+        snprintf(label, sizeof(label), "Previous version: %s", previous);
+    else
+        snprintf(label, sizeof(label), "No previous version");
+    text(929, label);
+}
+bool readLine(const char *name, char *value, size_t capacity) {
+    char path[192];
+    metadataPath(path, sizeof(path), name);
+    value[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    bool ok = fgets(value, capacity, f) != nullptr;
+    fclose(f);
+    value[strcspn(value, "\r\n")] = 0;
+    return ok;
+}
+const char *permissionText(const char *name) {
+    static const struct {
+        const char *name, *text;
+    } known[] = {
+        {"background", "Background: runs without its screen"},
+        {"network", "Network: own internet connections"},
+        {"system-files", "System files: writes outside app data"},
+        {"vehicle-bus", "Vehicle bus: car messages, diagnostics"},
+        {"wifi", "Wi-Fi: reads or changes Wi-Fi settings"},
+    };
+    for (const auto &entry : known)
+        if (!strcmp(entry.name, name))
+            return entry.text;
+    return name;
+}
+// Shows what the offered package declares, or returns false when there is nothing to review:
+// an install without permissions, or an update that adds none.
+bool openReview(int action) {
+    char list[160], digest[72];
+    if (selected->upstream || !readLine("digest", digest, sizeof(digest)) || !*digest ||
+        !readLine(action == 902 ? "NEW_PERMISSIONS" : "PERMISSIONS", list, sizeof(list)) || !*list)
+        return false;
+    snprintf(reviewDigest, sizeof(reviewDigest), "%s", digest);
+    reviewAction = action;
+    fprintf(stderr, "EntryStore %s review=%s\n", selected->name, list);
+    char title[160];
+    snprintf(title, sizeof(title), "Permissions: %s", selected->name);
+    text(930, title);
+    text(931, action == 902 ? "The update also uses (declared):" : "This app uses (declared):");
+    text(937, action == 902 ? "Update" : "Install");
+    unsigned rows = 0;
+    char *rest = list;
+    for (char *name; (name = strtok_r(rest, ",", &rest)) && rows < 5; ++rows)
+        text(932 + rows, permissionText(name));
+    if (!rows) {
+        reviewAction = 0;
+        return false;
+    }
+    // The layout has one review state per row count; the second event focuses its Cancel button.
+    instance->triggerEvent(3110 + rows);
+    instance->triggerEvent(3120 + rows);
     return true;
 }
-const char* offeredVersion() {
-    return absent(cache + latest) ? first : latest;
+void openNotes() {
+    char path[192];
+    metadataPath(path, sizeof(path), "NOTES");
+    showReleaseNotes(instance, offered, path, true);
 }
-
-bool openNotes(bmw::PluginApp* app) {
-    const char* version = offeredVersion();
-    const string path = cache + version + "/RELEASE_NOTES";
-    for (const Notes& notes : releaseNotes) {
-        if (strcmp(notes.version, version)) continue;
-        std::vector<unsigned char> bytes;
-        if (!readVerified(path, notes.digest, bytes)) return false;
-        showReleaseNotes(app, version, path.c_str(), false);
-        fprintf(stderr, "EntryStore Android Auto notes version=%s\n", version);
+void open(const App *app) {
+    selected = app;
+    reviewAction = 0;
+    snprintf(status, sizeof(status), "%s", child && !strcmp(selected->id, runningId) ? "Working..." : "");
+    instance->triggerEvent(6900);
+    redraw();
+    fprintf(stderr, "EntryStore %s action=0\n", selected->name);
+}
+template <unsigned index> bool openApp(void *, const bmw::Parcel &) {
+    open(&catalog[index]);
+    return true;
+}
+void finished(void *) {
+    int wstatus = 0;
+    pid_t pid = waitpid(child, &wstatus, WNOHANG);
+    if (!pid || (pid < 0 && errno == EINTR)) {
+        evo::app::postRunnable(instance, poll, 400);
+        return;
+    }
+    child = 0;
+    int code = pid > 0 && WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : 1;
+    fprintf(stderr, "EntryStore %s operation=%s result=%d\n", runningName, operation, code);
+    if (strcmp(runningId, selected->id))
+        return;
+    if (!strcmp(operation, "description") && (code == 0 || code == 4)) {
+        status[0] = 0;
+        redraw();
+        char path[192];
+        metadataPath(path, sizeof(path), "DESCRIPTION");
+        showAppDescription(instance, selected->id, selected->name, code == 0 ? path : nullptr);
+        return;
+    }
+    const char *message = "Operation failed";
+    if (!strcmp(operation, "rollback")) {
+        message = code == 0 ? "Previous version restored. Restart HMI to load." :
+                  code == 3 ? "Managed outside this source" :
+                  code == 4 ? "No previous version" : "Rollback failed";
+    } else if (code == 0) {
+        if (!strcmp(operation, "check"))
+            message = "Release available";
+        else if (!strcmp(operation, "delete"))
+            message = "Removed";
+        else if (!strcmp(operation, "purge"))
+            message = "App data deleted";
+        else
+            message = "Installed. Restart HMI to load.";
+    } else if (code == 2)
+        message = "Already up to date";
+    else if (code == 3)
+        message = "Check for updates again";
+    else if (code == 4)
+        message = "Download failed. Check Wi-Fi.";
+    else if (code == 5)
+        message = !strcmp(operation, "description") ? "Description verification failed" : "Release verification failed";
+    else if (code == 6)
+        message = "Installer refused the change";
+    else if (code == 7)
+        message = "Managed outside this source";
+    else if (code == 10)
+        message = "Store update required";
+    else if (code == 11)
+        message = "Release withdrawn";
+    else if (code == 12)
+        message = "Withdrawn: use Previous version";
+    snprintf(status, sizeof(status), "%s", message);
+    redraw();
+    if (showAfterCheck && (code == 0 || code == 2))
+        openNotes();
+}
+bool run(int action, const char *digest);
+template <int action> bool manage(void *, const bmw::Parcel &) {
+    if (child)
+        return true;
+    showAfterCheck = action == 904;
+    if (showAfterCheck && *offered) {
+        openNotes();
         return true;
     }
-    return false;
+    const char *directory = appToolDirectory();
+    if (action == 906 && selected != &userApp && directory) {
+        char path[256];
+        snprintf(path, sizeof(path), "%s/description-%s.txt", directory, selected->id);
+        if (access(path, R_OK) == 0 || selected == catalog) {
+            showAppDescription(instance, selected->id, selected->name, path);
+            return true;
+        }
+    }
+    if (action == 907 && selected->upstream) {
+        snprintf(status, sizeof(status), "No Store-managed app data");
+        redraw();
+        return true;
+    }
+    if ((action == 901 || action == 902) && *offered && openReview(action))
+        return true;
+    return run(action, nullptr);
 }
-
-template<int action> bool select(void* owner,const bmw::Parcel&) {
-    auto* app=static_cast<bmw::PluginApp*>(owner);
-    if(action==0) app->triggerEvent(6900);
-    bool ok = action == 4 ? openNotes(app) : action == 0 || change(action);
-    const string v=linkValue(active);
-    const bool external=!compatibleLink(bin,"bin") || !compatibleLink(plugin,"plugin");
-    const int label=external ? 923 : !ok ? 922 : v==first ? 920 : v==latest ? 921 : 919;
-    app->updateModel(911,bmw::TextID(label));
-    fprintf(stderr,"EntryStore Android Auto action=%d version=%s ok=%d\n",action,v.c_str(),ok);
+bool run(int action, const char *digest) {
+    const char *directory = appToolDirectory();
+    operation = action == 906 ? "description" : action == 907 ? "purge" : action == 901 ? "install" :
+                action == 902 ? "update" : action == 903 ? "delete" : "check";
+    const bool needsOffer = action == 901 || action == 902;
+    if (needsOffer && !*offered) {
+        snprintf(status, sizeof(status), "Check for updates first");
+        redraw();
+        return true;
+    }
+    char path[192];
+    snprintf(path, sizeof(path), "%s/%s", directory ? directory : "",
+             selected->upstream ? "aa-upstream" : selected == &userApp ? "store-native-user" : "store-native");
+    const char *args[] = {path, operation, nullptr, nullptr, nullptr, nullptr, nullptr};
+    size_t i = 2;
+    if (!selected->upstream) {
+        args[i++] = selected->id;
+        args[i++] = selected->repository;
+    }
+    if (needsOffer) {
+        args[i++] = offered;
+        if (digest && !selected->upstream)
+            args[i] = digest;
+    }
+    pid_t pid;
+    if (!directory || posix_spawn(&pid, path, nullptr, nullptr, const_cast<char **>(args), environ)) {
+        snprintf(status, sizeof(status), "Could not start app manager");
+    } else {
+        child = pid;
+        snprintf(runningId, sizeof(runningId), "%s", selected->id);
+        snprintf(runningName, sizeof(runningName), "%s", selected->name);
+        snprintf(status, sizeof(status), "Working...");
+        evo::app::postRunnable(instance, poll, 400);
+    }
+    redraw();
     return true;
 }
+bool confirmReview(void *, const bmw::Parcel &) {
+    if (child || !reviewAction)
+        return true;
+    const int action = reviewAction;
+    reviewAction = 0;
+    instance->triggerEvent(6900);
+    char digest[72];
+    // A check after the review replaced the offer: the driver has not seen its permissions.
+    if (!readLine("digest", digest, sizeof(digest)) || strcmp(digest, reviewDigest)) {
+        snprintf(status, sizeof(status), "Check for updates again");
+        redraw();
+        return true;
+    }
+    return run(action, reviewDigest);
 }
-void registerAndroidAuto(bmw::PluginApp* app) {
+bool cancelReview(void *, const bmw::Parcel &) {
+    reviewAction = 0;
+    fprintf(stderr, "EntryStore %s review=cancel\n", selected->name);
+    instance->triggerEvent(6900);
+    snprintf(status, sizeof(status), "Not installed");
+    redraw();
+    return true;
+}
+bool rollback(void *, const bmw::Parcel &) {
+    if (child)
+        return true;
+    if (!*previous) {
+        snprintf(status, sizeof(status), "No previous version");
+        redraw();
+        return true;
+    }
+    // The installer swaps the kept slot back with its own ownership and lock checks.
+    const char *directory = appToolDirectory();
+    char path[192];
+    snprintf(path, sizeof(path), "%s/store-install", directory ? directory : "");
+    const char *args[] = {path, "rollback", selected->id, selected->repository, nullptr};
+    pid_t pid;
+    if (!directory || posix_spawn(&pid, path, nullptr, nullptr, const_cast<char **>(args), environ)) {
+        snprintf(status, sizeof(status), "Could not start app manager");
+    } else {
+        child = pid;
+        operation = "rollback";
+        snprintf(runningId, sizeof(runningId), "%s", selected->id);
+        snprintf(runningName, sizeof(runningName), "%s", selected->name);
+        snprintf(status, sizeof(status), "Working...");
+        evo::app::postRunnable(instance, poll, 400);
+    }
+    redraw();
+    return true;
+}
+} // namespace
+void openRepositoryApp(const char *id, const char *name, const char *repository) {
+    snprintf(userId, sizeof(userId), "%s", id);
+    snprintf(userName, sizeof(userName), "%s", name);
+    snprintf(userRepository, sizeof(userRepository), "%s", repository);
+    open(&userApp);
+}
+void registerAndroidAuto(bmw::PluginApp *app) {
     using evo::app::addAction;
-    addAction(app,900,select<0>); addAction(app,901,select<1>);
-    addAction(app,902,select<2>); addAction(app,903,select<3>);
-    addAction(app,904,select<4>);
+    instance = app;
+    registerRepositories(app);
+    evo::app::makeRunnable(poll, finished);
+    addAction(app, 900, openApp<0>);
+#include "app_open.inc"
+    addAction(app, 901, manage<901>);
+    addAction(app, 902, manage<902>);
+    addAction(app, 903, manage<903>);
+    addAction(app, 904, manage<904>);
+    addAction(app, 905, manage<905>);
+    addAction(app, 906, manage<906>);
+    addAction(app, 907, manage<907>);
+    addAction(app, 908, rollback);
+    addAction(app, 909, confirmReview);
+    addAction(app, 915, cancelReview);
 }

@@ -1,0 +1,36 @@
+name: EntryNav2 Store publisher
+description: Validate an app on pull requests and publish a signed package to the Store channel on releases.
+inputs:
+  signing-key:
+    description: Private RSA publisher key in PEM format. Pass it from a secret. Pull requests run without it.
+    required: false
+  mode:
+    description: auto (default) validates pull requests and publishes full releases or manual runs. Also validate or publish.
+    default: auto
+  version:
+    description: Numeric Store version major.minor.patch. Defaults to the release tag without its v, such as v1.2.0.
+    default: ''
+  root:
+    description: Project directory containing entrynav2-store.json and its declared build outputs.
+    default: '.'
+  token:
+    description: Token with contents write permission. The workflow token is used by default.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Validate or publish
+      shell: bash
+      env:
+        STORE_MODE: ${{ inputs.mode }}
+        STORE_VERSION: ${{ inputs.version }}
+        STORE_PROJECT: ${{ inputs.root }}
+        STORE_SIGNING_KEY: ${{ inputs.signing-key }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        STORE_PROJECT=$(realpath -- "$STORE_PROJECT")
+        export STORE_PROJECT
+        umask 077
+        cd "$RUNNER_TEMP"
+        python3 -Es "$GITHUB_ACTION_PATH/hu_store/publish_action.py"

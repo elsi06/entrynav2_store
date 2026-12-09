@@ -1,0 +1,165 @@
+"""Enroll a GitHub repository through iDrive and exercise its signed app across two boots."""
+import argparse
+import hashlib
+from datetime import datetime, timezone
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+
+from app_package import package
+from check_wifi import prepare_wifi_test
+
+HERE = Path(__file__).resolve().parent
+REPO = "a/b"
+APP = "sample-reader"
+TITLE = "Sample reader"
+EXECUTABLE = f"/opt/entry-store-apps/{APP}/active/bin/reader"
+SOURCE = f"/var/local/data/entry-store/sources/{APP}"
+PRESS = "lab_knob_press\n#sleep 2\n"
+DOWN = "lab_knob_turn -1\n#sleep 1\n"
+UP = "lab_knob_turn 1\n#sleep 1\n"
+
+
+def release(directory, key, version, seed, channel):
+    work = directory / version
+    payload = work / "payload"
+    (payload / "bin").mkdir(parents=True)
+    (payload / "bin/reader").write_text(f"#!/bin/sh\necho {version}\n")
+    notes = work / "notes"
+    notes.write_text(f"Release notes for reader {version}.\n")
+    description = seed / "expected-description"
+    description.write_text("Browse saved café guides.\n"
+                           "Read them offline.\n"
+                           "Use the iDrive dial.\n"
+                           "Choose a city to begin.\n", encoding="utf-8")
+    assets = work / "assets"
+    package(APP, REPO, version, payload, assets, key, notes, name=TITLE, description=description)
+    (seed / "expected-key.pem").write_bytes((assets / "store-source-key.pem").read_bytes())
+    der = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"])
+    (seed / "expected-fingerprint").write_text(hashlib.sha256(der).hexdigest().upper() + "\n")
+    feed = seed / REPO / channel
+    feed.mkdir(parents=True)
+    for asset in assets.iterdir():
+        data = asset.read_bytes()
+        headers = f"HTTP/1.0 200 OK\r\nContent-Length: {len(data)}\r\n\r\n"
+        (feed / asset.name).write_bytes(headers.encode("ascii") + data)
+
+
+def wait_for(log, message):
+    pattern = shlex.quote(message)
+    return (f"for i in $($BB seq 1 24); do $BB grep -aFq {pattern} {log} && break; "
+            f"$BB sleep 1; done; $BB grep -aFq {pattern} {log}\n#sleep 2\n")
+
+
+def hmi(message):
+    return wait_for("/run/hmi.log", f"EntryStore {message}")
+
+
+def operation(name, code=0):
+    return hmi(f"{TITLE} operation={name} result={code}")
+
+
+def open_repositories(emulator, position=3, opened="repositories opened"):
+    network = (HERE / "wifi-test.cmds").read_text().split('"$w" off')[0]
+    setup = (emulator / "android_auto/hmi.cmds").read_text().split("#screenshot")[0]
+    return (f"date -u -s '{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}'\n" + network + setup +
+            "lab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n" + DOWN * 3 +
+            wait_for("/run/dlt-receive.log", "Preview for entryPoint of app 'MiniExtensions'") +
+            PRESS + wait_for("/run/dlt-receive.log", "recording state 10 for app") +
+            DOWN * position + PRESS + hmi(opened))
+
+
+def enroll():
+    # Initial focus is Look up. Enter a, /, b, then return to Look up.
+    return (f"test ! -e {SOURCE}\n" + PRESS + DOWN * 3 + PRESS + UP + PRESS + DOWN * 2 + PRESS +
+            hmi(f"repository input={REPO}") + UP * 4 + PRESS + hmi("repository operation=discover result=0") +
+            f"test ! -e {SOURCE} && $BB cmp /run/entry-store-source-preview/FINGERPRINT /export/expected-fingerprint\n" +
+            wait_for("/run/dlt-receive.log", "recording state 1002 for app") + "#screenshot\n" + PRESS +
+            wait_for("/run/dlt-receive.log", "recording state 1003 for app") + "#screenshot\n" + PRESS +
+            hmi("repository operation=trust result=0") +
+            f'test "$(cat {SOURCE}/REPO)" = {REPO} && $BB cmp {SOURCE}/KEY.pem /export/expected-key.pem\n')
+
+
+def install():
+    return (DOWN + PRESS + hmi(f"{TITLE} action=0") +
+            DOWN * 5 + PRESS + hmi(f"description app={APP} available=1") +
+            f"test ! -e {EXECUTABLE} && $BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n"
+            "#screenshot\n" + PRESS + hmi("description page=2/2") + "#screenshot\n" +
+            "lab_hardkey_press BACK\n#sleep 3\n" + UP * 5 + PRESS + operation("check") +
+            DOWN * 2 + PRESS + operation("install") + f'test "$({EXECUTABLE})" = 1.0.0\n#screenshot\n')
+
+
+def update_and_delete(channel="releases/latest/download"):
+    feed = f"/export/{REPO}/{channel}"
+    return (f'test "$(cat {SOURCE}/REPO)" = {REPO} && test "$({EXECUTABLE})" = 1.0.0\n' +
+            DOWN + PRESS + hmi(f"{TITLE} action=0") + PRESS + operation("check") +
+            DOWN + PRESS + hmi("notes version=1.1.0 available=1") + "#screenshot\n" +
+            "lab_hardkey_press BACK\n#sleep 3\n" + UP * 2 + DOWN * 3 +
+            f"$BB cp {feed}/bin--reader /tmp/good-reader && $BB cp {feed}/RELEASE_NOTES.txt {feed}/bin--reader\n" +
+            PRESS + operation("update", 5) + f'test "$({EXECUTABLE})" = 1.0.0\n' +
+            f"$BB cp /tmp/good-reader {feed}/bin--reader\n" + PRESS + operation("update") +
+            f'test "$({EXECUTABLE})" = 1.1.0\n#screenshot\n' +
+            '"$w" off && test ! -e /sys/class/net/minihome\n' + DOWN + PRESS + operation("delete") +
+            f"test ! -e /opt/entry-store-apps/{APP} && test -s {SOURCE}/KEY.pem\n#screenshot\n" +
+            DOWN + PRESS + hmi(f"description app={APP} available=1") +
+            f"$BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n")
+
+
+def verify(run_dir, script):
+    log = (run_dir / "shell-run.log").read_text(errors="replace")
+    statuses = dict(re.findall(r"^__LAB_DONE_(\d+)__ status=(\d+)$", log, re.M))
+    for i, line in enumerate(script.read_text().splitlines(), 1):
+        if line and not line.startswith("#") and statuses.get(str(i)) != "0":
+            raise RuntimeError(f"Failed guest command {i} in {run_dir}: {line}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--emulator", type=Path, default=HERE.parents[1] / "EntryEvo-Emulator")
+    parser.add_argument("--migrate-channel", action="store_true",
+                        help="Enroll a legacy release and publish its update on the dedicated Store branch")
+    args = parser.parse_args()
+    emulator = args.emulator.resolve()
+    sys.path[:0] = [str(emulator), str(emulator / "android_auto"), str(emulator / "android_auto/tests")]
+    import product_vm
+    output = args.output.resolve()
+    output.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        work = Path(temp)
+        disk = work / "test.ext4"
+        subprocess.run(["cp", "-c", args.image.resolve(), disk], check=True)
+        key = work / "publisher.key"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
+                        "-out", key], check=True, stderr=subprocess.DEVNULL)
+        channel = "entrynav2-store-v1" if args.migrate_channel else "releases/latest/download"
+        for version, controls in (("1.0.0", enroll() + install()), ("1.1.0", update_and_delete(channel))):
+            phase = work / version
+            phase.mkdir()
+            seed = prepare_wifi_test(phase, emulator, hosts=("raw.githubusercontent.com",))
+            release_channel = "releases/latest/download" if version == "1.0.0" else channel
+            release(work, key, version, seed, release_channel)
+            if release_channel == "releases/latest/download":
+                raw = seed / REPO / "entrynav2-store-v1"
+                raw.mkdir(parents=True)
+                for name in ("store-source.txt", "store-package.manifest"):
+                    (raw / name).write_bytes(b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            expected = "latest" if release_channel == "releases/latest/download" else release_channel
+            controls += f'test "$(cat {SOURCE}/CHANNEL)" = {expected}\n'
+            run_dir = output / version
+            run_dir.mkdir()
+            script = run_dir / "controls.cmds"
+            script.write_text(open_repositories(emulator) + controls)
+            product_vm.run(SimpleNamespace(commands=script, probe=False, width=1280, height=480,
+                                           display="none"), run_dir=run_dir, seed_dir=seed, persistent_image=disk)
+            verify(run_dir, script)
+    print("PASS: iDrive repository enrollment, paged description before install, reboot, release notes, signed update and offline deletion")
+
+
+if __name__ == "__main__":
+    main()
