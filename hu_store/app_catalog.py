@@ -45,9 +45,20 @@ def load(path):
     return entries
 
 
-def build(directory, compiler, catalog):
+CATALOG_URL = "https://raw.githubusercontent.com/elsi06/entrynav2_store/store-catalog"
+
+
+def catalog_url(value):
+    if not re.fullmatch(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value):
+        raise ValueError("Expected https://raw.githubusercontent.com/<owner>/<repository>/<branch>")
+    return value
+
+
+def build(directory, compiler, catalog, url=CATALOG_URL):
     helpers = directory / "app-tools"
     helpers.mkdir()
+    # Shipped inside the signed plugin, so a Store update can move the runtime catalog.
+    (helpers / "catalog-url").write_text(catalog_url(url) + "\n", encoding="ascii")
     aa = next((entry for entry in catalog if entry["id"] == "android-auto"), None)
     aa_flags = [f'-DAA_NATIVE_SOURCE="{aa["repository"]}"'] if aa else []
     for name, sources in {

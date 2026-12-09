@@ -16,7 +16,7 @@ case "${0##*/}" in
         registry=/var/local/data/entry-store/sources/$id
         # A Store update can introduce a catalog entry with a previously user-added ID.
         [ -s "$tools/reserved-ids" ] || exit 5
-        if [ "$op" != delete ] && "$bb" grep -Fxq -- "$id" "$tools/reserved-ids"; then exit 7; fi
+        case "$op" in delete|purge) ;; *) if "$bb" grep -Fxq -- "$id" "$tools/reserved-ids"; then exit 7; fi ;; esac
         [ -f "$registry/REPO" ] && [ "$("$bb" cat "$registry/REPO")" = "$repo" ] || exit 7
         channel_file="$registry/CHANNEL"
         key="$registry/KEY.pem"
@@ -30,9 +30,9 @@ case "${0##*/}" in
 esac
 [ -f "$key" ] || exit 5
 case "$op" in
-    delete)
+    delete|purge)
         result=0
-        "$tools/store-install" delete "$id" "$repo" || result=$?
+        "$tools/store-install" "$op" "$id" "$repo" || result=$?
         case "$result" in 0) exit 0;; 3) exit 7;; *) exit 6;; esac
         ;;
     check|install|update|description) ;;
@@ -87,8 +87,14 @@ if [ "$op" = check ] && [ "$channel" = latest ] && [ "${0##*/}" = store-native-u
 fi
 if [ "$migrate" = 0 ]; then fetch store-package.manifest "$manifest"; fi
 fetch store-package.manifest.sig "$work/signature"
-[ "$("$bb" wc -c < "$manifest")" -le 24576 ] || exit 5
+[ "$("$bb" wc -c < "$manifest")" -le 131072 ] || exit 5
 "$ssl" dgst -sha256 -verify "$key" -signature "$work/signature" "$manifest" >/dev/null || exit 5
+# A signed package may need a newer Store. Say so before parsing entries this Store may not know.
+requires=$("$bb" awk 'NR==6 && $1=="requires" && NF==2 {print $2}' "$manifest")
+if [ -n "$requires" ]; then
+    own=$("$bb" cat /opt/entry-store/current/VERSION) || exit 5
+    if "$tools/store-install" compare "$requires" "$own"; then exit 10; else [ "$?" = 2 ] || exit 5; fi
+fi
 "$bb" awk -v id="$id" -v repo="$repo" '
     NR==1 {if ($0!="entrynav2-store-package 1")bad=1;next}
     NR==2 {if ($0!="app "id)bad=1;next}
@@ -96,14 +102,23 @@ fetch store-package.manifest.sig "$work/signature"
     NR==4 {if ($0!="target entryevo-002.176.001-armhf")bad=1;next}
     NR==5 {if (NF!=2 || $1!="version" || split($2,v,"[.]")!=3)bad=1
            for(i=1;i<=3;i++)if(v[i]!~/^(0|[1-9][0-9]*)$/ || length(v[i])>6)bad=1;next}
+    NR==6 && $1=="requires" {if (NF!=2 || split($2,r,"[.]")!=3)bad=1
+           for(i=1;i<=3;i++)if(r[i]!~/^(0|[1-9][0-9]*)$/ || length(r[i])>6)bad=1;next}
     $1=="notes" {if (++notes>1 || NF!=3 || $2!~/^[1-9][0-9]*$/ || $2>8192 ||
                     length($3)!=64 || $3~/[^0-9a-f]/)bad=1;next}
     {if (NF!=5 || $1!="file" || $3!~/^[1-9][0-9]*$/ || $3+0>8388608 ||
-         length($4)!=64 || $4~/[^0-9a-f]/ || split($5,p,"/")!=2 ||
-         (p[1]!="bin" && p[1]!="plugin") || p[2]!~/^[A-Za-z0-9][A-Za-z0-9._-]*$/ ||
-         length(p[2])>96 || seen[$5]++ || $2!=((p[1]=="bin" || p[2]~/[.]so$/)?"0755":"0644"))bad=1
+         length($4)!=64 || $4~/[^0-9a-f]/ || length($5)>200)bad=1
+     # bin/ and plugin/ are flat. share/ nests up to four path segments.
+     n=split($5,p,"/")
+     if (p[1]=="bin" || p[1]=="plugin") {if (n!=2)bad=1}
+     else if (p[1]=="share") {if (n<2 || n>5)bad=1}
+     else bad=1
+     for(i=2;i<=n;i++)if(p[i]!~/^[A-Za-z0-9][A-Za-z0-9._-]*$/ || length(p[i])>96)bad=1
+     if ($2!=((p[1]=="bin" || (p[1]=="plugin" && p[n]~/[.]so$/))?"0755":"0644"))bad=1
+     asset=$5; gsub("/","--",asset)
+     if (seen[tolower($5)]++ || assets[tolower(asset)]++)bad=1
      count++; total+=$3}
-    END{exit (bad || !count || count>64 || total>33554432)}' "$manifest" || exit 5
+    END{exit (bad || !count || count>256 || total>67108864)}' "$manifest" || exit 5
 version=$("$bb" awk 'NR==5{print $2}' "$manifest")
 digest=$(hash "$manifest")
 if [ "$op" = check ]; then
@@ -136,9 +151,8 @@ payload=$work/payload
 "$bb" mkdir -p "$payload"
 while read -r kind mode size checksum path; do
     [ "$kind" = file ] || continue
-    group=${path%/*}
-    "$bb" mkdir -p "$payload/$group"
-    fetch "$group--${path##*/}" "$payload/$path"
+    "$bb" mkdir -p "$payload/${path%/*}"
+    fetch "$(printf '%s' "$path" | "$bb" sed 's#/#--#g')" "$payload/$path"
     valid_file "$payload/$path" "$size" "$checksum"
     "$bb" chmod "$mode" "$payload/$path"
 done < "$manifest"

@@ -1,28 +1,42 @@
 #!/bin/sh
-# Discover a release, then pin its publisher key after confirmation in iDrive.
+# Discover a release, then pin its publisher key after confirmation in iDrive
+# or after matching the key fingerprint listed in the signed Store catalog.
 set -eu
 umask 077
 export LC_ALL=C
 bb=/bin/busybox.nosuid
 ssl=/usr/bin/openssl
 tools=${0%/*}
-sources=/var/local/data/entry-store/sources
+state=/var/local/data/entry-store
+sources=$state/sources
+catalog=$state/catalog
 preview=/run/entry-store-source-preview
+# The catalog shares the Store's trust root, which lives outside the update slots.
+catalog_key=/opt/entry-store/release.pem
+check=/run/entry-store-catalog-check
 op=${1:-}
-input=${2:-}
 case "$op" in
-    discover) [ "$#" = 2 ] || exit 5 ;;
-    trust) [ "$#" = 3 ] || exit 5 ;;
-    *) exit 5 ;;
-esac
+    discover) [ "$#" = 2 ] ;;
+    trust) [ "$#" = 3 ] ;;
+    catalog-refresh) [ "$#" = 1 ] ;;
+    catalog-add) [ "$#" = 2 ] ;;
+    *) false ;;
+esac || exit 5
 
-case "$input" in *[!A-Za-z0-9_./-]*|*/*/*|./*|../*|*/.|*/..|/*|*/) exit 5;; */*) ;; *) exit 5;; esac
-owner=${input%/*}
-project=${input#*/}
-case "$owner:$project" in [a-zA-Z0-9]*:[a-zA-Z0-9]*) ;; *) exit 5;; esac
-[ "${#owner}" -le 39 ] && [ "${#project}" -le 100 ] || exit 5
 fold() { printf '%s' "$1" | "$bb" tr 'A-Z' 'a-z'; }
-requested=$(fold "$input")
+use_repository() {
+    input=$1
+    case "$input" in *[!A-Za-z0-9_./-]*|*/*/*|./*|../*|*/.|*/..|/*|*/) return 1;; */*) ;; *) return 1;; esac
+    owner=${input%/*}
+    project=${input#*/}
+    case "$owner:$project" in [a-zA-Z0-9]*:[a-zA-Z0-9]*) ;; *) return 1;; esac
+    [ "${#owner}" -le 39 ] && [ "${#project}" -le 100 ] || return 1
+    requested=$(fold "$input")
+}
+case "$op" in
+    discover|trust) use_repository "$2" || exit 5 ;;
+    catalog-add) case "$2" in ''|*[!a-z0-9-]*) exit 5;; esac ;;
+esac
 
 exec 9>/run/entry-store-source-lock
 "$bb" flock -n 9 || exit 6
@@ -43,7 +57,7 @@ available() {
     done
 }
 
-if [ "$op" = discover ]; then
+discover() {
     "$bb" rm -rf "$preview"
     work=$("$bb" mktemp -d /run/entry-store-source.XXXXXX) || exit 6
     trap '"$bb" rm -rf "$work"' EXIT
@@ -87,20 +101,109 @@ if [ "$op" = discover ]; then
     [ "${#fingerprint}" = 64 ] || exit 5
     printf '%s\n' "$fingerprint" | "$bb" tr 'a-f' 'A-F' > "$work/FINGERPRINT"
     "$bb" mv "$work" "$preview" || exit 6
+}
+
+trust() {
+    [ -d "$preview" ] && [ "$1" = "$("$bb" cat "$preview/FINGERPRINT")" ] || exit 5
+    canonical=$("$bb" cat "$preview/REPO") || exit 5
+    [ "$(fold "$canonical")" = "$requested" ] || exit 5
+    id=$("$bb" cat "$preview/ID") || exit 5
+    available || exit 7
+    # Rename on the same persistent filesystem makes incomplete enrollment invisible.
+    work=$("$bb" mktemp -d "$sources/.new.XXXXXX") || exit 6
+    trap '"$bb" rm -rf "$work"' EXIT
+    for field in NAME REPO FINGERPRINT KEY.pem CHANNEL; do
+        "$bb" cp "$preview/$field" "$work/$field" || exit 6
+    done
+    "$bb" mv "$work" "$sources/$id" || exit 6
+    "$bb" sync
+    "$bb" rm -rf "$preview"
+}
+
+# Accept only the canonical, Store-signed catalog. Sets $serial on success.
+catalog_valid() {
+    [ -f "$1/store-catalog.txt" ] && [ -f "$1/store-catalog.txt.sig" ] || return 1
+    [ "$("$bb" wc -c < "$1/store-catalog.txt")" -le 65536 ] || return 1
+    "$ssl" dgst -sha256 -verify "$catalog_key" -signature "$1/store-catalog.txt.sig" \
+        "$1/store-catalog.txt" >/dev/null || return 1
+    "$bb" awk '
+        function badrepo(r,  p) {
+            if (split(r, p, "/") != 2) return 1
+            if (p[1] !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ || length(p[1]) > 39) return 1
+            return p[2] !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ || length(p[2]) > 100
+        }
+        NR==1 {if ($0!="entrynav2-store-catalog 1") bad=1; print; next}
+        NR==2 {if (NF!=2 || $1!="serial" || $2!~/^[1-9][0-9]*$/ || length($2)>10) bad=1
+               print "serial " $2; next}
+        {
+            prefix = "app " $2 " " $3 " " $4 " "
+            name = substr($0, length(prefix) + 1)
+            if ($1!="app" || $2!~/^[a-z][a-z0-9-]*$/ || length($2)>48 ||
+                $2=="android-auto" || $2=="entryaad" || $2=="miniextensions" ||
+                $3!~/^[0-9A-F]+$/ || length($3)!=64 || badrepo($4) ||
+                name!~/^[A-Za-z0-9][A-Za-z0-9 ._()-]*$/ || name~/ $/ || length(name)>40 ||
+                seen[$2]++ || repos[tolower($4)]++) bad=1
+            print prefix name
+            count++
+        }
+        END {exit (bad || NR<2 || count>256)}' "$1/store-catalog.txt" > "$check" || return 1
+    # Reject bytes awk may have dropped, such as NULs, or irregular spacing.
+    "$bb" cmp "$1/store-catalog.txt" "$check" >/dev/null || return 1
+    serial=$("$bb" awk 'NR==2{print $2}' "$1/store-catalog.txt")
+}
+
+newer_or_same() { "$bb" awk -v n="$1" -v o="$2" 'BEGIN{exit !(n+0 >= o+0)}'; }
+
+if [ "$op" = catalog-refresh ]; then
+    url=$("$bb" cat "$tools/catalog-url") || exit 5
+    case "$url" in *[!A-Za-z0-9_./:-]*) exit 5;; https://raw.githubusercontent.com/*/*/*) ;; *) exit 5;; esac
+    work=$("$bb" mktemp -d /run/entry-store-catalog.XXXXXX) || exit 6
+    trap '"$bb" rm -rf "$work"' EXIT
+    for asset in store-catalog.txt store-catalog.txt.sig; do
+        "$tools/aa-fetch" "$url/$asset" "$work/$asset" || exit 4
+    done
+    catalog_valid "$work" || exit 5
+    fresh=$serial
+    saved=0
+    if [ -f "$state/catalog-serial" ]; then saved=$("$bb" cat "$state/catalog-serial") || exit 6; fi
+    case "$saved" in ''|*[!0-9]*) exit 6;; esac
+    # Never return to an older signed catalog, which could re-list a withdrawn key.
+    newer_or_same "$fresh" "$saved" || exit 8
+    if [ "$fresh" = "$saved" ] && catalog_valid "$catalog"; then
+        "$bb" cmp "$work/store-catalog.txt" "$catalog/store-catalog.txt" >/dev/null || exit 5
+        exit 0
+    fi
+    "$bb" mkdir -p "$catalog" || exit 6
+    printf '%s\n' "$fresh" > "$state/.catalog-serial-next" || exit 6
+    "$bb" mv "$state/.catalog-serial-next" "$state/catalog-serial" || exit 6
+    for asset in store-catalog.txt store-catalog.txt.sig; do
+        "$bb" cp "$work/$asset" "$catalog/.$asset-next" || exit 6
+        "$bb" mv "$catalog/.$asset-next" "$catalog/$asset" || exit 6
+    done
+    "$bb" sync
     exit 0
 fi
 
-[ -d "$preview" ] && [ "$3" = "$("$bb" cat "$preview/FINGERPRINT")" ] || exit 5
-canonical=$("$bb" cat "$preview/REPO") || exit 5
-[ "$(fold "$canonical")" = "$requested" ] || exit 5
-id=$("$bb" cat "$preview/ID") || exit 5
-available || exit 7
-# Rename on the same persistent filesystem makes incomplete enrollment invisible.
-work=$("$bb" mktemp -d "$sources/.new.XXXXXX") || exit 6
-trap '"$bb" rm -rf "$work"' EXIT
-for field in NAME REPO FINGERPRINT KEY.pem CHANNEL; do
-    "$bb" cp "$preview/$field" "$work/$field" || exit 6
-done
-"$bb" mv "$work" "$sources/$id" || exit 6
-"$bb" sync
-"$bb" rm -rf "$preview"
+if [ "$op" = catalog-add ]; then
+    wanted=$2
+    catalog_valid "$catalog" || exit 5
+    entry=$("$bb" awk -v id="$wanted" 'NR>2 && $2==id {print $3 " " $4}' "$catalog/store-catalog.txt")
+    [ -n "$entry" ] || exit 5
+    pinned=${entry%% *}
+    use_repository "${entry#* }" || exit 5
+    discover
+    # The catalog vouches for this key, which replaces the manual comparison.
+    if [ "$("$bb" cat "$preview/ID")" != "$wanted" ] ||
+       [ "$("$bb" cat "$preview/FINGERPRINT")" != "$pinned" ]; then
+        "$bb" rm -rf "$preview"
+        exit 9
+    fi
+    trust "$pinned"
+    exit 0
+fi
+
+if [ "$op" = discover ]; then
+    discover
+    exit 0
+fi
+trust "$3"

@@ -41,8 +41,9 @@ def store_layout(package, actions, catalog, repository_actions):
     for mid in (910, 911, 926, 927):
         ET.SubElement(models, "raDataModel", id=str(mid))
     labels = {915: "Android Auto", 916: "Check for updates", 917: "Release notes",
-              918: "Install", 919: "Update", 920: "Delete", 924: "Description", 928: "No description available"}
-    for mid, tid in ((912, 915), (913, 916), (914, 917), (921, 918), (922, 919), (923, 920), (925, 924)):
+              918: "Install", 919: "Update", 920: "Delete", 924: "Description", 928: "No description available",
+              981: "Delete app data"}
+    for mid, tid in ((912, 915), (913, 916), (914, 917), (921, 918), (922, 919), (923, 920), (925, 924), (980, 981)):
         ET.SubElement(ET.SubElement(models, "textIdModel", id=str(mid), textId=str(tid)), "synonyms")
     for i, entry in enumerate(e for e in catalog if e["id"] != "android-auto"):
         mid = 4200 + i
@@ -55,9 +56,9 @@ def store_layout(package, actions, catalog, repository_actions):
     controls = ET.SubElement(panel, "components")
     for i, mid in enumerate((910, 911, 927)):
         ET.SubElement(controls, "label", id=str(2911+i), model=str(mid))
-    for action in range(900, 907):
+    for action in range(900, 908):
         ET.SubElement(app.find("actions"), "raAction", id=str(action))
-    for i, (mid, action) in enumerate(((913,905),(914,904),(921,901),(922,902),(923,903),(925,906))):
+    for i, (mid, action) in enumerate(((913,905),(914,904),(921,901),(922,902),(923,903),(925,906),(980,907))):
         ET.SubElement(controls, "button", id=str(2914+i), model=str(mid), action=str(action))
     ids = [element.attrib["id"] for element in app.iter() if "id" in element.attrib]
     if len(ids) != len(set(ids)):
@@ -87,6 +88,8 @@ def main():
     parser.add_argument("--base", type=Path)
     parser.add_argument("--android-auto-cache", type=Path, help=argparse.SUPPRESS)  # Accepted by older build scripts.
     parser.add_argument("--app-catalog", type=Path, help="JSON list of native app IDs, names, repositories and public key paths")
+    parser.add_argument("--catalog-url", default=app_catalog.CATALOG_URL, type=app_catalog.catalog_url,
+                        help="raw GitHub branch serving the Store-signed runtime app catalog")
     parser.add_argument("--store-public-key", type=Path, default=HERE / "store-release-key.pem",
                         help="public RSA release key in PEM format (defaults to the bundled publisher key)")
     parser.add_argument("--store-version", default="0.1.1", type=version_number)
@@ -120,7 +123,7 @@ def main():
         sys.path.insert(0, str(emulator / "android_auto"))
         from build import arm_compiler
         catalog = app_catalog.load(args.app_catalog)
-        app_catalog.build(tmp, arm_compiler(), catalog)
+        app_catalog.build(tmp, arm_compiler(), catalog, args.catalog_url)
         sources = ["-include", str(HERE / "aa_menu.hpp"), "-include", str(HERE / "store_update_menu.hpp"),
                    "-I", tmp, HERE / "aa_menu.cpp", HERE / "repository_menu.cpp", HERE / "store_update_menu.cpp", HERE / "release_notes.cpp", HERE / "app_payload.cpp"]
         wifi_builder.build(emulator, kit, extend_layout=lambda pkg, actions: store_layout(pkg, actions, catalog, tmp / "repository_actions.inc"), extra_sources=sources)

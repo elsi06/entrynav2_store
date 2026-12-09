@@ -63,14 +63,14 @@ def operation(name, code=0):
     return hmi(f"{TITLE} operation={name} result={code}")
 
 
-def open_repositories(emulator):
+def open_repositories(emulator, position=3, opened="repositories opened"):
     network = (HERE / "wifi-test.cmds").read_text().split('"$w" off')[0]
     setup = (emulator / "android_auto/hmi.cmds").read_text().split("#screenshot")[0]
     return (f"date -u -s '{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}'\n" + network + setup +
             "lab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n" + DOWN * 3 +
             wait_for("/run/dlt-receive.log", "Preview for entryPoint of app 'MiniExtensions'") +
             PRESS + wait_for("/run/dlt-receive.log", "recording state 10 for app") +
-            DOWN * 3 + PRESS + hmi("repositories opened"))
+            DOWN * position + PRESS + hmi(opened))
 
 
 def enroll():

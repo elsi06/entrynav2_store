@@ -48,6 +48,15 @@ def extend(package, generated):
         button(listing, 1120 + i, 5110 + i)
     button(listing, 1711, 5114, "Next page")
 
+    # Placed after Repositories so existing controller paths keep their positions.
+    catalog = state(1004, "App catalog")
+    button(home, 12010, 5120, "App catalog")
+    line(catalog, 1140)
+    for i in range(4):
+        button(catalog, 1141 + i, 5121 + i)
+    button(catalog, 1718, 5125, "Next page")
+    button(catalog, 1719, 5126, "Refresh catalog")
+
     keyboard = state(1001, "GitHub owner/repository")
     line(keyboard, 1111)
     button(keyboard, 1712, 5102, "Look up repository")

@@ -16,6 +16,9 @@
 #define STORE_FS_ROOT ""
 #endif
 #define BASE STORE_FS_ROOT "/opt/entry-store-apps"
+#define DATA STORE_FS_ROOT "/var/local/data/entry-store-apps"
+#define MAX_FILES 256
+#define SHARE_DIRS 3
 #define AA STORE_FS_ROOT "/opt/entry-store-aa"
 #define AA_SOURCE "Jiraiya43/EntryNav2-Android-Auto"
 #ifndef AA_NATIVE_SOURCE
@@ -27,7 +30,7 @@ typedef char Path[PATH_MAX];
 enum { FAIL = 1, NOT_NEWER = 2, FOREIGN = 3 };
 static const char *id, *source;
 static int aa;
-static Path root, active, owner, plugin, bin;
+static Path root, active, owner, plugin, bin, data;
 
 static void join(Path out, const char *a, const char *b) {
     if (snprintf(out, PATH_MAX, "%s/%s", a, b) >= PATH_MAX)
@@ -269,7 +272,7 @@ static int copy_group(const char *src, const char *dst, int *count, size_t *budg
         const char *s = e->d_name;
         if (!strcmp(s, ".") || !strcmp(s, ".."))
             continue;
-        if (!part(s, strlen(s)) || ++*count > 128) {
+        if (!part(s, strlen(s)) || ++*count > MAX_FILES) {
             ok = 0;
             break;
         }
@@ -281,6 +284,34 @@ static int copy_group(const char *src, const char *dst, int *count, size_t *budg
     closedir(d);
     return ok;
 }
+/* share/ keeps app assets in up to three nested directories below it. */
+static int copy_tree(const char *src, const char *dst, int *count, size_t *budget, int depth) {
+    if (absent(src))
+        return 1;
+    if (!directory(src) || mkdir(dst, 0755))
+        return 0;
+    DIR *d = opendir(src);
+    if (!d)
+        return 0;
+    struct dirent *e;
+    int ok = 1;
+    while (ok && (e = readdir(d))) {
+        const char *s = e->d_name;
+        if (!strcmp(s, ".") || !strcmp(s, ".."))
+            continue;
+        Path a, b;
+        join(a, src, s);
+        join(b, dst, s);
+        if (!part(s, strlen(s)))
+            ok = 0;
+        else if (directory(a))
+            ok = depth < SHARE_DIRS && copy_tree(a, b, count, budget, depth + 1);
+        else
+            ok = ++*count <= MAX_FILES && copy_file(a, b, budget);
+    }
+    closedir(d);
+    return ok;
+}
 static int stage(const char *src, const char *version, int *has_plugin) {
     Path tmp, slot;
     join(tmp, root, ".stage");
@@ -288,7 +319,7 @@ static int stage(const char *src, const char *version, int *has_plugin) {
     if (!directory(src) || !remove_tree(tmp) || mkdir(tmp, 0755))
         return 0;
     int count = 0;
-    size_t budget = 32U * 1024 * 1024;
+    size_t budget = 64U * 1024 * 1024;
     const char *groups[] = {"bin", "plugin"};
     for (int i = 0; i < 2; i++) {
         Path a, b;
@@ -300,6 +331,11 @@ static int stage(const char *src, const char *version, int *has_plugin) {
         if (i == 1)
             *has_plugin = count > before;
     }
+    Path a, b;
+    join(a, src, "share");
+    join(b, tmp, "share");
+    if (!copy_tree(a, b, &count, &budget, 0))
+        return 0;
     return count && remove_tree(slot) && !rename(tmp, slot);
 }
 static int uninstall(void) {
@@ -328,9 +364,9 @@ int main(int argc, char **argv) {
     const char *op = argv[1];
     id = argv[2];
     source = argv[3];
-    int status = !strcmp(op, "status"), del = !strcmp(op, "delete"),
+    int status = !strcmp(op, "status"), del = !strcmp(op, "delete"), purge = !strcmp(op, "purge"),
         install = !strcmp(op, "install"), update = !strcmp(op, "update");
-    if (argc == 4 ? !(status || del) : !(install || update))
+    if (argc == 4 ? !(status || del || purge) : !(install || update))
         return FAIL;
     const char *slash = strchr(source, '/');
     if (!part(id, strlen(id)) || !slash || !part(source, slash - source) ||
@@ -347,6 +383,9 @@ int main(int argc, char **argv) {
     join(active, root, "active");
     join(owner, root, "owner");
     join(plugin, PLUGINS, aa ? "EntryAad" : id);
+    join(data, DATA, id);
+    if (aa && purge)
+        return FOREIGN;
     strcpy(bin, STORE_FS_ROOT "/opt/aa");
     int lock = open(LOCK, O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
     if (lock < 0 || flock(lock, LOCK_EX))
@@ -368,6 +407,13 @@ int main(int argc, char **argv) {
     if (status) {
         if (*current)
             puts(current);
+        return 0;
+    }
+    if (purge) {
+        /* App data survives updates and removal until the driver deletes it. */
+        if (!remove_tree(data))
+            return FAIL;
+        sync();
         return 0;
     }
     if (del && !exists)
@@ -394,6 +440,9 @@ int main(int argc, char **argv) {
     }
     int has_plugin = 0;
     if (!stage(argv[5], argv[4], &has_plugin))
+        return FAIL;
+    /* A private, persistent data directory, kept outside the versioned slots. */
+    if (!aa && (!make_dir(DATA, 0755) || !make_dir(data, 0700)))
         return FAIL;
     Path next;
     join(next, root, "next");

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <dirent.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -15,13 +16,15 @@ const char *appToolDirectory();
 namespace {
 const char sourceDir[] = "/var/local/data/entry-store/sources";
 const char previewDir[] = "/run/entry-store-source-preview";
+const char catalogFile[] = "/var/local/data/entry-store/catalog/store-catalog.txt";
 struct Source {
     char id[49], name[41], repo[141];
 };
 constexpr unsigned pageSize = 4;
-Source rows[pageSize];
-unsigned page;
-bool more;
+Source rows[pageSize], catalogRows[pageSize];
+unsigned page, catalogPage;
+bool more, catalogMore;
+char adding[49];
 bmw::PluginApp *instance;
 evo::app::AppRunnable poll;
 pid_t child;
@@ -85,6 +88,58 @@ void listing(const char *message = nullptr) {
         text(1120 + i, rows[i].id[0] ? rows[i].name : "");
 }
 
+bool added(const Source &entry, Source *saved = nullptr) {
+    char dir[160];
+    Source local = {};
+    snprintf(dir, sizeof(dir), "%s/%s", sourceDir, entry.id);
+    if (!readField(dir, "NAME", local.name) || !readField(dir, "REPO", local.repo))
+        return false;
+    snprintf(local.id, sizeof(local.id), "%s", entry.id);
+    if (saved)
+        *saved = local;
+    return true;
+}
+
+// Rows were verified against the Store key when the catalog was saved.
+// Enrollment verifies the signed catalog again before it trusts a key.
+void catalogListing(const char *message = nullptr) {
+    unsigned found = 0;
+    memset(catalogRows, 0, sizeof(catalogRows));
+    FILE *f = fopen(catalogFile, "r");
+    char line[256];
+    for (unsigned number = 0; f && fgets(line, sizeof(line), f); ++number) {
+        line[strcspn(line, "\r\n")] = 0;
+        char id[64], key[80], repo[160];
+        int offset = 0;
+        if (number < 2 || sscanf(line, "app %63s %79s %159s %n", id, key, repo, &offset) != 3 || !offset ||
+            strlen(id) >= sizeof(Source::id) || strlen(repo) >= sizeof(Source::repo) ||
+            strlen(line + offset) >= sizeof(Source::name))
+            continue;
+        if (found / pageSize == catalogPage) {
+            Source &entry = catalogRows[found % pageSize];
+            snprintf(entry.id, sizeof(entry.id), "%s", id);
+            snprintf(entry.repo, sizeof(entry.repo), "%s", repo);
+            snprintf(entry.name, sizeof(entry.name), "%s", line + offset);
+        }
+        ++found;
+    }
+    if (f)
+        fclose(f);
+    catalogMore = found > (catalogPage + 1) * pageSize;
+    char status[96];
+    if (!f)
+        snprintf(status, sizeof(status), "No catalog yet. Select Refresh catalog.");
+    else
+        snprintf(status, sizeof(status), "Apps in catalog: %u (page %u)", found, catalogPage + 1);
+    text(1140, message ? message : status);
+    for (unsigned i = 0; i < pageSize; ++i) {
+        char label[64] = {};
+        if (catalogRows[i].id[0])
+            snprintf(label, sizeof(label), "%s%s", catalogRows[i].name, added(catalogRows[i]) ? " (added)" : "");
+        text(1141 + i, label);
+    }
+}
+
 void editor(const char *message = nullptr) {
     // Keep the latest characters visible as the owner/repository grows.
     size_t len = strlen(input);
@@ -99,6 +154,8 @@ const char *failure(int code) {
     case 5: return "Invalid repository or publisher key";
     case 6: return "Repository storage unavailable";
     case 7: return "App or repository already registered";
+    case 8: return "Saved catalog is newer";
+    case 9: return "Publisher key differs from catalog";
     default: return "Repository operation failed";
     }
 }
@@ -113,7 +170,18 @@ void finished(void *) {
     child = 0;
     int code = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
     fprintf(stderr, "EntryStore repository operation=%s result=%d\n", operation, code);
-    if (!strcmp(operation, "discover")) {
+    if (!strcmp(operation, "catalog-refresh")) {
+        catalogPage = 0;
+        catalogListing(code ? (code == 4 ? "Catalog download failed. Check Wi-Fi." :
+                               code == 5 ? "Catalog verification failed" : failure(code)) : nullptr);
+    } else if (!strcmp(operation, "catalog-add")) {
+        Source entry = {}, saved = {};
+        snprintf(entry.id, sizeof(entry.id), "%s", adding);
+        if (!code && added(entry, &saved))
+            openRepositoryApp(saved.id, saved.name, saved.repo);
+        else
+            catalogListing(failure(code ? code : 6));
+    } else if (!strcmp(operation, "discover")) {
         Source preview = {};
         if (code || !readField(previewDir, "NAME", preview.name) ||
             !readField(previewDir, "REPO", preview.repo) ||
@@ -143,13 +211,13 @@ void finished(void *) {
     }
 }
 
-bool start(const char *op) {
+bool start(const char *op, const char *value = input) {
     const char *directory = appToolDirectory();
     if (!directory)
         return false;
     char path[160];
     snprintf(path, sizeof(path), "%s/store-sources", directory);
-    const char *args[] = {path, op, input, strcmp(op, "trust") ? nullptr : fingerprint, nullptr};
+    const char *args[] = {path, op, value, strcmp(op, "trust") ? nullptr : fingerprint, nullptr};
     pid_t pid;
     if (posix_spawn(&pid, path, nullptr, nullptr, const_cast<char **>(args), environ))
         return false;
@@ -163,7 +231,38 @@ template <unsigned id>
 bool action(void *, const bmw::Parcel &) {
     if (child)
         return true;
-    if (id == 5100 || id == 5105) {
+    if (id == 5120 || id == 5126) {
+        previewReady = false;
+        catalogPage = 0;
+        if (id == 5120)
+            instance->triggerEvent(9004);
+        bool saved = access(catalogFile, R_OK) == 0;
+        if (id == 5126 || !saved)
+            catalogListing(start("catalog-refresh", nullptr) ? "Refreshing catalog..." : "Could not start refresh");
+        else
+            catalogListing();
+        fprintf(stderr, "EntryStore catalog opened\n");
+    } else if (id == 5125) {
+        catalogPage = catalogMore ? catalogPage + 1 : 0;
+        catalogListing();
+    } else if (id >= 5121 && id < 5121 + pageSize) {
+        const Source &entry = catalogRows[id - 5121];
+        Source saved = {};
+        if (!entry.id[0]) {
+        } else if (added(entry, &saved)) {
+            if (!strcasecmp(saved.repo, entry.repo))
+                openRepositoryApp(saved.id, saved.name, saved.repo);
+            else
+                catalogListing("App ID used by another repository");
+        } else {
+            previewReady = false;
+            snprintf(adding, sizeof(adding), "%s", entry.id);
+            char message[96];
+            snprintf(message, sizeof(message), "Adding %s...", entry.name);
+            catalogListing(start("catalog-add", adding) ? message : "Could not start app manager");
+            fprintf(stderr, "EntryStore catalog add=%s\n", entry.id);
+        }
+    } else if (id == 5100 || id == 5105) {
         previewReady = false;
         page = 0;
         instance->triggerEvent(9000);

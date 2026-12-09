@@ -1,21 +1,21 @@
 name: EntryNav2 Store publisher
-description: Validate prepared app files or publish a signed package to the Store channel.
+description: Validate an app on pull requests and publish a signed package to the Store channel on releases.
 inputs:
-  mode:
-    description: validate or publish
-    default: validate
-  version:
-    description: Numeric Store package version (major.minor.patch).
-    required: true
-  root:
-    description: App project directory containing entrynav2-store.json and its declared build outputs.
-    default: '.'
   signing-key:
-    description: Private RSA release key in PEM format, provided only to a trusted publishing job.
+    description: Private RSA publisher key in PEM format. Pass it from a secret. Pull requests run without it.
     required: false
+  mode:
+    description: auto (default) validates pull requests and publishes full releases or manual runs. Also validate or publish.
+    default: auto
+  version:
+    description: Numeric Store version major.minor.patch. Defaults to the release tag without its v, such as v1.2.0.
+    default: ''
+  root:
+    description: Project directory containing entrynav2-store.json and its declared build outputs.
+    default: '.'
   token:
-    description: Repository token with contents write permission for publication.
-    required: false
+    description: Token with contents write permission. The workflow token is used by default.
+    default: ${{ github.token }}
 runs:
   using: composite
   steps:
@@ -29,31 +29,8 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
-        project=$(realpath -- "$STORE_PROJECT")
+        STORE_PROJECT=$(realpath -- "$STORE_PROJECT")
+        export STORE_PROJECT
+        umask 077
         cd "$RUNNER_TEMP"
-        args=(--root "$project" --version "$STORE_VERSION" --repository "$GITHUB_REPOSITORY")
-        case "$STORE_MODE" in
-          validate)
-            python3 -Es "$GITHUB_ACTION_PATH/hu_store/publisher.py" validate "${args[@]}"
-            ;;
-          publish)
-            [[ "$GITHUB_EVENT_NAME" == release || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || {
-              echo "Publish requires a release or manual dispatch in a trusted workflow." >&2
-              exit 1
-            }
-            : "${STORE_SIGNING_KEY:?Missing publisher signing key}"
-            : "${GH_TOKEN:?Missing repository token}"
-            umask 077
-            work=$(mktemp -d "$RUNNER_TEMP/entrynav2-release.XXXXXX")
-            trap 'rm -rf -- "$work"' EXIT
-            printf '%s\n' "$STORE_SIGNING_KEY" > "$work/publisher.pem"
-            unset STORE_SIGNING_KEY
-            python3 -Es "$GITHUB_ACTION_PATH/hu_store/publisher.py" build "${args[@]}" \
-              --output "$work/assets" --signing-key "$work/publisher.pem"
-            python3 -Es "$GITHUB_ACTION_PATH/hu_store/publish_channel.py" "$work/assets" --repository "$GITHUB_REPOSITORY"
-            ;;
-          *)
-            echo "Unknown publisher mode: $STORE_MODE" >&2
-            exit 1
-            ;;
-        esac
+        python3 -Es "$GITHUB_ACTION_PATH/hu_store/publish_action.py"

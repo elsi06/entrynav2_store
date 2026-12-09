@@ -7,7 +7,8 @@ import shutil
 import subprocess
 import tempfile
 
-from app_package import DISPLAY_NAME, LEAF, TARGET, package, validate_source
+from app_package import (DISPLAY_NAME, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, TARGET, destination,
+                         package, validate_source)
 from store_release import version_number
 
 
@@ -44,12 +45,17 @@ def load_manifest(root, repository=None):
     required = {"schema", "id", "name", "repository", "target", "files"}
     if not isinstance(manifest, dict):
         raise ValueError("Publisher manifest must be an object")
+    if type(manifest.get("schema")) is not int or manifest["schema"] not in (1, 2):
+        raise ValueError("Unsupported publisher schema (expected integer 1 or 2)")
+    optional = {"description", "release_notes"} | ({"min_store_version"} if manifest["schema"] == 2 else set())
     missing = required - manifest.keys()
-    unknown = manifest.keys() - required - {"description", "release_notes"}
+    unknown = manifest.keys() - required - optional
     if missing or unknown:
         raise ValueError(f"Invalid publisher fields. Missing {sorted(missing)}, unknown {sorted(unknown)}")
-    if type(manifest["schema"]) is not int or manifest["schema"] != 1:
-        raise ValueError("Unsupported publisher schema (expected integer 1)")
+    if "min_store_version" in manifest:
+        if not isinstance(manifest["min_store_version"], str):
+            raise ValueError("min_store_version must be a major.minor.patch string")
+        version_number(manifest["min_store_version"])
     if not all(isinstance(manifest[field], str) for field in ("id", "name", "repository", "target")):
         raise ValueError("Publisher identity, name and target must be strings")
     validate_source(manifest["id"], manifest["repository"])
@@ -59,8 +65,8 @@ def load_manifest(root, repository=None):
         raise ValueError("Invalid publisher display name")
     if manifest["target"] != TARGET:
         raise ValueError(f"Unsupported target. Expected {TARGET}")
-    if not isinstance(manifest["files"], dict) or not 1 <= len(manifest["files"]) <= 64:
-        raise ValueError("Specify between 1 and 64 package files")
+    if not isinstance(manifest["files"], dict) or not 1 <= len(manifest["files"]) <= MAX_FILES:
+        raise ValueError(f"Specify between 1 and {MAX_FILES} package files")
     return manifest
 
 
@@ -77,10 +83,11 @@ def run(root, version, repository=None, output=None, signing_key=None):
         names = set()
         total = 0
         for dest, relative in manifest["files"].items():
-            parts = dest.split("/")
-            if len(parts) != 2 or parts[0] not in ("bin", "plugin") or not re.fullmatch(LEAF, parts[1]):
-                raise ValueError(f"Invalid Store file destination: {dest}")
-            if dest.casefold() in names:
+            destination(dest)
+            if dest.startswith("share/") and manifest["schema"] < 2:
+                raise ValueError(f"share/ destinations require schema 2: {dest}")
+            if dest.casefold() in names or any(n.startswith(dest.casefold() + "/") or dest.casefold().startswith(n + "/")
+                                               for n in names):
                 raise ValueError(f"Ambiguous package destination: {dest}")
             names.add(dest.casefold())
             source = source_file(root, relative)
@@ -88,8 +95,8 @@ def run(root, version, repository=None, output=None, signing_key=None):
                 raise ValueError("Publisher inputs cannot contain the signing key")
             size = source.stat().st_size
             total += size
-            if not 0 < size <= 8 * 1024 * 1024 or total > 32 * 1024 * 1024:
-                raise ValueError(f"File exceeds v1 package size limits or is empty: {relative}")
+            if not 0 < size <= MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
+                raise ValueError(f"File exceeds package size limits or is empty: {relative}")
             target = payload / dest
             target.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(source, target)
@@ -107,7 +114,8 @@ def run(root, version, repository=None, output=None, signing_key=None):
             subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
                             "rsa_keygen_bits:2048", "-out", signing_key], check=True, stderr=subprocess.DEVNULL)
         package(manifest["id"], manifest["repository"], version, payload, output, signing_key,
-                notes=text_files.get("release_notes"), name=manifest["name"], description=text_files.get("description"))
+                notes=text_files.get("release_notes"), name=manifest["name"], description=text_files.get("description"),
+                requires=manifest.get("min_store_version"))
     return manifest["id"]
 
 

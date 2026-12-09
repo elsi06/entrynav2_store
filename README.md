@@ -22,7 +22,7 @@ python3 ../EntryEvo-Emulator/android_auto/persistent_vm.py run artifacts/hu-stor
 
 Open **Media/Radio → Apps**. Home Wi-Fi setup is available offline from the first boot. Scan for visible WPA-PSK networks, select one, enter its password with the controller, and connect. The menu displays the DHCP address after a successful connection. You can reconnect using the saved credential, check internet access against the GitHub API, or disconnect. Press **BACK** to return one level.
 
-Connect to home Wi-Fi, open an app, then select **Check for updates**. The app screen shows the installed version and the available release. Use **Release notes**, **Install**, **Update**, or **Delete** in the same menu for each catalog entry. Deletion works offline. The HMI loads new or updated plugins at its next startup.
+Connect to home Wi-Fi, open an app, then select **Check for updates**. The app screen shows the installed version and the available release. Use **Release notes**, **Install**, **Update**, or **Delete** in the same menu for each catalog entry. Deletion works offline. The HMI loads new or updated plugins at its next startup. Store apps keep their settings in a private data directory across updates and removal. Select **Delete app data** to erase it.
 
 For Android Auto the Store reads the latest stable release and its original notes from the upstream GitHub Releases API. The packaged beta 1 previously used two bundled versions. Its Store-managed Android Auto installation is recognized by the new installer. An external installation stays under its existing installer's control. [Android Auto releases](https://github.com/Jiraiya43/EntryNav2-Android-Auto/releases)
 
@@ -46,6 +46,14 @@ python3 hu_store/store_release.py plugin release-assets --version 0.1.0 --signin
 ```
 
 Attach the files in `release-assets/` to the GitHub prerelease under their original names. Publish exactly those files at the root of `beta-channel` in one commit. For the first release, create that branch with its own history. Before activating an update, the head unit verifies the manifest's RSA signature and each file's SHA-256 digest. Keep the private signing key with the publisher and firmware images in the local lab.
+
+### Release the publisher action
+
+App workflows use `elsi06/entrynav2_store@v1`. After a compatible change to `action.yml` or the publisher reaches `main`, move the `v1` tag to that commit. Use `v2` for a change that breaks existing app workflows.
+
+```sh
+git tag -f v1 <commit> && git push -f origin refs/tags/v1
+```
 
 ### Test updates and rollback
 
@@ -71,6 +79,22 @@ Each catalog entry has an app ID, a source repository, and a trusted publisher k
 
 For Android Auto the adapter reads the stable tag, release body, and official archive and checksum assets. It binds the chosen version to the checksum returned by GitHub, checks the downloaded tar, verifies the upstream RSA signature on `UPDATE`, and compares the version and all seven expected file records with the archive. The release body comes from GitHub over HTTPS. Its text is separate from the signed installation manifest. Notes longer than 8 KiB are shortened for the iDrive reader. Binaries and the HMI plugin remain accessible through the original Android Auto paths, `/opt/aa` and `/opt/hmi/data/ro/Plugins/EntryAad`. [Upstream project](https://github.com/Jiraiya43/EntryNav2-Android-Auto)
 
+### Browse the app catalog in iDrive
+
+Connect to Wi-Fi and open **Media/Radio → Apps → App catalog**. The Store downloads the signed catalog on first use and keeps it for offline browsing. Select **Refresh catalog** to fetch the latest list and **Next page** to page through it. Select an app to add its repository. The catalog pins each publisher's key fingerprint, so the Store adds the repository without the manual fingerprint comparison and opens the app. Apps that are already added show “(added)”.
+
+The head unit accepts only a catalog signed with the Store release key and never returns to a catalog with a lower serial number. If a repository's published key differs from the catalog, the Store refuses to add it. Developers submit apps with a pull request to [`catalog/`](catalog/README.md).
+
+#### Publish the catalog
+
+The catalog branch serves two files at its root, `store-catalog.txt` and `store-catalog.txt.sig`. Sign the merged submissions with the Store release key and a serial number higher than the published one, for example the date plus a counter.
+
+```sh
+python3 hu_store/store_catalog.py build catalog catalog-assets --serial 2026120801 --signing-key /path/to/private-key.pem
+```
+
+Commit exactly those two files to the root of the `store-catalog` branch in one commit. For the first catalog, create that branch with its own history. Builds read the catalog from `https://raw.githubusercontent.com/elsi06/entrynav2_store/store-catalog`. Use `--catalog-url` with `build_image.py` to select another branch. The URL travels inside the signed Store plugin.
+
 ### Add a repository in iDrive
 
 Connect to Wi-Fi and open **Media/Radio → Apps → Repositories → Add repository**. Enter the GitHub repository as `owner/repository` using the controller and look it up. The Store looks for the signed publisher details on the repository’s dedicated Store channel and supports older repositories that publish them with the latest stable release. Compare the displayed SHA-256 public-key fingerprint with the one supplied independently by the publisher, then confirm trust.
@@ -79,9 +103,9 @@ Open the app under **Repositories** and select **Check for updates**. Select **D
 
 ### Publish a native Store app
 
-Developers can declare their build outputs in `entrynav2-store.json` and use the Store GitHub Action to validate pull requests and publish signed packages. A failed build leaves the previous compatible package available in iDrive. See the [publisher manifest, workflow examples and compatibility rules](docs/publishing.md).
+Developers declare their build outputs in `entrynav2-store.json` and add one workflow step, `uses: elsi06/entrynav2_store@v1` with their signing key. It validates pull requests and publishes each full release, taking the version from the release tag. A failed build leaves the previous compatible package available in iDrive. See the [publisher manifest, workflow examples and compatibility rules](docs/publishing.md).
 
-For legacy repositories that attach native v1 assets to the latest stable GitHub release, the direct packaging command below is still supported. Place application binaries in `payload/bin/` and HMI plugin files in `payload/plugin/`. At least one of the directories must contain a file. The v1 format accepts regular files directly in those two directories, up to 64 files, 8 MiB each and 32 MiB total. App payloads target the supported ARM hard-float EntryEvo firmware. The HMI plugin directory uses the catalog app ID. Apps keep their persistent user data outside the versioned slot.
+For legacy repositories that attach native v1 assets to the latest stable GitHub release, the direct packaging command below is still supported. Place application binaries in `payload/bin/` and HMI plugin files in `payload/plugin/`. Data files can go in `payload/share/`, nested up to four path segments. At least one file is required, up to 256 files, 8 MiB each and 64 MiB total. App payloads target the supported ARM hard-float EntryEvo firmware. The HMI plugin directory uses the catalog app ID. Apps keep their persistent user data in `/var/local/data/entry-store-apps/<id>/`, outside the versioned slot.
 
 ```sh
 python3 hu_store/app_package.py sample-reader example/sample-reader 1.0.0 \
@@ -122,4 +146,7 @@ Build with `python3 hu_store/build_image.py artifacts/store.ext4 --app-catalog c
 python3 hu_store/check.py artifacts/hu-store/store.ext4 artifacts/hu-store/upstream-app-test
 python3 hu_store/check_native_app.py artifacts/hu-store/native-app-test
 python3 hu_store/check_user_source.py artifacts/hu-store/store.ext4 artifacts/hu-store/user-source-test
+python3 hu_store/check_catalog.py artifacts/hu-store/catalog-test
 ```
+
+`hu_store/check_catalog.py` builds an image that trusts a temporary Store key, serves a signed catalog over the simulated home WLAN, and adds and installs an app from it in iDrive. It also checks that a repository with a different key, an older catalog and a forged catalog are refused.

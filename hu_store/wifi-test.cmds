@@ -14,7 +14,7 @@ ip netns exec storetest /export/test-dns >/tmp/test-dns.log 2>&1 &
 cd /export
 ip netns exec storetest openssl s_server -accept 443 -cert /export/lab.crt -key /export/lab.key -HTTP >/export/tls.log 2>&1 </dev/null &
 ip route show default >/tmp/store-default-before
-w=/opt/mini-extensions/wifi.sh; "$w" scan && cat /run/mini-extensions/scan && grep -q StoreLab /run/mini-extensions/scan
+w=/opt/mini-extensions/wifi.sh; for i in $($BB seq 1 10); do "$w" scan && grep -q StoreLab /run/mini-extensions/scan && break; $BB sleep 1; done; cat /run/mini-extensions/scan && grep -q StoreLab /run/mini-extensions/scan
 "$w" connect 53746f72654c6162 </export/psk || { cat /run/mini-extensions/message; false; }
 test -s /run/mini-extensions/lease && ip route get 198.51.100.10 from "$(cat /run/mini-extensions/lease)" | grep -q 'via 192.0.2.1 dev minihome'
 test "$(cat /run/mini-extensions/store-dns)" = 198.51.100.10

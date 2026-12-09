@@ -106,6 +106,8 @@ void finished(void *) {
             message = "Release available";
         else if (!strcmp(operation, "delete"))
             message = "Removed";
+        else if (!strcmp(operation, "purge"))
+            message = "App data deleted";
         else
             message = "Installed. Restart HMI to load.";
     } else if (code == 2)
@@ -120,6 +122,8 @@ void finished(void *) {
         message = "Installer refused the change";
     else if (code == 7)
         message = "Managed outside this source";
+    else if (code == 10)
+        message = "Store update required";
     snprintf(status, sizeof(status), "%s", message);
     redraw();
     if (showAfterCheck && (code == 0 || code == 2))
@@ -142,7 +146,13 @@ template <int action> bool manage(void *, const bmw::Parcel &) {
             return true;
         }
     }
-    operation = action == 906 ? "description" : action == 901 ? "install" : action == 902 ? "update" : action == 903 ? "delete" : "check";
+    if (action == 907 && selected->upstream) {
+        snprintf(status, sizeof(status), "No Store-managed app data");
+        redraw();
+        return true;
+    }
+    operation = action == 906 ? "description" : action == 907 ? "purge" : action == 901 ? "install" :
+                action == 902 ? "update" : action == 903 ? "delete" : "check";
     const bool needsOffer = action == 901 || action == 902;
     if (needsOffer && !*offered) {
         snprintf(status, sizeof(status), "Check for updates first");
@@ -193,4 +203,5 @@ void registerAndroidAuto(bmw::PluginApp *app) {
     addAction(app, 904, manage<904>);
     addAction(app, 905, manage<905>);
     addAction(app, 906, manage<906>);
+    addAction(app, 907, manage<907>);
 }

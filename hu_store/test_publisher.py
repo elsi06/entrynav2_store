@@ -66,11 +66,44 @@ class PublisherTest(unittest.TestCase):
         self.path.write_text('{"schema":1,"schema":1}')
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             load_manifest(self.root)
-        for invalid in (True, 2, "1"):
+        for invalid in (True, 3, "2"):
             self.fields["schema"] = invalid
             self.write()
             with self.assertRaisesRegex(ValueError, "schema"):
                 load_manifest(self.root)
+
+    def test_schema_two_nests_share_assets_and_declares_store_version(self):
+        (self.root / "map").write_bytes(b"tiles")
+        self.fields["files"] = {"bin/reader": "reader", "share/maps/de/tiles.bin": "map"}
+        self.fields["min_store_version"] = "0.3.0"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            load_manifest(self.root)
+        del self.fields["min_store_version"]
+        self.write()
+        with self.assertRaisesRegex(ValueError, "schema 2"):
+            run(self.root, "1.0.0")
+        self.fields.update(schema=2, min_store_version="0.3.0")
+        self.write()
+        key = self.temp / "key.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
+                        "-out", key], check=True, stderr=subprocess.DEVNULL)
+        run(self.root, "1.0.0", output=self.temp / "out", signing_key=key)
+        manifest = (self.temp / "out/store-package.manifest").read_text().splitlines()
+        self.assertEqual(manifest[5], "requires 0.3.0")
+        self.assertTrue(manifest[7].startswith("file 0644 5 ") and manifest[7].endswith(" share/maps/de/tiles.bin"))
+        self.assertEqual((self.temp / "out/share--maps--de--tiles.bin").read_bytes(), b"tiles")
+        for files in ({"share/a/b/c/d/e": "map"}, {"share/a--b/c": "map", "share/a/b--c": "reader"},
+                      {"share/a": "map", "share/a/b": "reader"}, {"bin/x/y": "map"}, {"share/../x": "map"}):
+            with self.subTest(files=files):
+                self.fields["files"] = files
+                self.write()
+                with self.assertRaises(ValueError):
+                    run(self.root, "1.0.0", output=self.temp / "bad", signing_key=key)
+        self.fields["min_store_version"] = "0.3"
+        self.write()
+        with self.assertRaises(ValueError):
+            load_manifest(self.root)
 
     def test_android_auto_curated_identity_and_required_files(self):
         self.fields["id"] = "android-auto"

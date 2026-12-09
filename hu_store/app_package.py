@@ -15,6 +15,11 @@ LEAF = r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}"
 DISPLAY_NAME = r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,39}"
 MANIFEST = "store-package.manifest"
 TARGET = "entryevo-002.176.001-armhf"
+MAX_FILES = 256
+MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_SHARE_DEPTH = 4
+MAX_PATH = 200
 
 AA_REPOSITORIES = {"elsi06/entrynav2-android-auto", "jiraiya43/entrynav2-android-auto"}
 AA_FILES = {"bin/aa-supervisor", "bin/entry-aad", "plugin/libEntryAad.so", "plugin/EntryAad.manifest",
@@ -30,8 +35,30 @@ def validate_source(app_id, repository):
         raise ValueError("Android Auto requires a curated publisher repository")
 
 
-def package(app_id, repository, version, payload, output, key, notes=None, name=None, description=None):
+def destination(path):
+    """Check an installed path. bin/ and plugin/ are flat; share/ may nest up to four levels."""
+    parts = path.split("/")
+    flat = len(parts) == 2 and parts[0] in ("bin", "plugin")
+    nested = parts[0] == "share" and 2 <= len(parts) <= MAX_SHARE_DEPTH + 1
+    if not (flat or nested) or len(path) > MAX_PATH or not all(re.fullmatch(LEAF, p) for p in parts[1:]):
+        raise ValueError(f"Invalid Store file destination: {path}")
+    return path
+
+
+def asset_name(path):
+    return path.replace("/", "--")
+
+
+def file_mode(path):
+    group, leaf = path.split("/", 1)[0], path.rsplit("/", 1)[1]
+    return "0755" if group == "bin" or (group == "plugin" and leaf.endswith(".so")) else "0644"
+
+
+def package(app_id, repository, version, payload, output, key, notes=None, name=None, description=None,
+            requires=None):
     validate_source(app_id, repository)
+    if requires is not None:
+        version_number(requires)
     name = app_id[:40] if name is None else name
     if not re.fullmatch(DISPLAY_NAME, name):
         raise ValueError("Expected a display name of up to 40 simple characters")
@@ -44,26 +71,46 @@ def package(app_id, repository, version, payload, output, key, notes=None, name=
         assets.mkdir()
         rows = ["entrynav2-store-package 1", f"app {app_id}", f"source {repository}",
                 f"target {TARGET}", f"version {version}"]
+        if requires is not None:
+            # A head unit reads this line before the file list, so older Stores can explain
+            # that they need an update instead of failing on file types they do not know.
+            rows.append(f"requires {requires}")
+        header = len(rows)
         total = 0
         destinations = set()
+        names = set()
         for group in sorted(payload.iterdir()):
-            if group.name not in ("bin", "plugin") or group.is_symlink() or not group.is_dir():
+            if group.name not in ("bin", "plugin", "share") or group.is_symlink() or not group.is_dir():
                 raise ValueError(f"Unexpected payload directory: {group.name}")
-            for f in sorted(group.iterdir()):
-                if not re.fullmatch(LEAF, f.name) or f.is_symlink() or not f.is_file():
-                    raise ValueError(f"Unexpected file: {f}")
+            pending = [group]
+            files = []
+            while pending:
+                for f in sorted(pending.pop().iterdir()):
+                    if f.is_symlink() or not (f.is_file() or f.is_dir()):
+                        raise ValueError(f"Unexpected file: {f}")
+                    if f.is_dir() and group.name == "share":
+                        pending.append(f)
+                    elif f.is_file():
+                        files.append(f)
+                    else:
+                        raise ValueError(f"Unexpected directory: {f}")
+            for f in sorted(files):
+                path = destination(f.relative_to(payload).as_posix())
                 size = f.stat().st_size
                 total += size
-                if not 0 < size <= 8 * 1024 * 1024 or total > 32 * 1024 * 1024 or len(rows) >= 69:
-                    raise ValueError("Package exceeds v1 file count or size limits")
-                destinations.add(f"{group.name}/{f.name}")
-                dest = assets / (group.name + "--" + f.name)
+                if not 0 < size <= MAX_FILE_BYTES or total > MAX_TOTAL_BYTES or len(rows) - header >= MAX_FILES:
+                    raise ValueError("Package exceeds file count or size limits")
+                asset = asset_name(path)
+                if asset.casefold() in names or path.casefold() in destinations:
+                    raise ValueError(f"Ambiguous package file: {path}")
+                names.add(asset.casefold())
+                destinations.add(path.casefold())
+                dest = assets / asset
                 shutil.copyfile(f, dest)
-                mode = "0755" if group.name == "bin" or f.name.endswith(".so") else "0644"
-                rows.append(f"file {mode} {size} {hashlib.sha256(dest.read_bytes()).hexdigest()} {group.name}/{f.name}")
-        if app_id == "android-auto" and destinations != AA_FILES:
+                rows.append(f"file {file_mode(path)} {size} {hashlib.sha256(dest.read_bytes()).hexdigest()} {path}")
+        if app_id == "android-auto" and destinations != {f.casefold() for f in AA_FILES}:
             raise ValueError("Android Auto requires its two binaries and five EntryAad plugin files")
-        if len(rows) == 5:
+        if len(rows) == header:
             raise ValueError("Empty payload")
         if notes:
             data = release_notes(notes)
