@@ -183,7 +183,7 @@ class CatalogTest(unittest.TestCase):
         payload = self.temp / "payload/bin"
         payload.mkdir(parents=True)
         (payload / "reader").write_text("#!/bin/sh\n")
-        channel = self.temp / "github/storelab/reader" / CHANNEL
+        channel = self.temp / "github/StoreLab/Reader" / CHANNEL
         channel.parent.mkdir(parents=True)
         package("reader", "storelab/reader", "1.0.0", payload.parent, channel, publisher, name="Reader")
         pinned = fingerprint(channel / "store-source-key.pem")
