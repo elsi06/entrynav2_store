@@ -1,3 +1,2 @@
-Erste öffentliche Emulator-Beta.
-Heim-WLAN lässt sich mit iDrive einrichten. Android Auto kann installiert, aktualisiert und gelöscht werden.
-Die Store-Einstellungen zeigen neue Beta-Versionen und ihre Versionshinweise an. Ein fehlerhafter Store-Start stellt die vorherige Version wieder her.
+Gespeicherte WLANs lassen sich unter Heim-WLAN auswählen, verbinden und löschen. „Automatisch verbinden“ lässt sich für jedes Netz einzeln einschalten. Beim HMI-Start versucht der Store, eines der aktivierten Netze zu erreichen.
+Beim MINI mit nachgerüstetem Updater bestätigt das erste Öffnen von Apps die neue Store-Version. Ohne Bestätigung wird beim nächsten HMI-Start die vorige Version geladen.
