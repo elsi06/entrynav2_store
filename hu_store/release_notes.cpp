@@ -107,12 +107,23 @@ void render(bmw::PluginApp *app) {
         if (index < count) memcpy(line, content + rows[index].start, rows[index].length * sizeof(*line));
         app->updateModel(971 + i, bmw::BasicString<unsigned short>(line));
     }
+    // Page controls appear only where there is a page to turn to (store_update_layout.py IDs).
+    app->setProperty(2975, 3, bmw::Parcel((page + 1) * PageSize < count));
+    app->setProperty(2976, 3, bmw::Parcel(page > 0));
 }
 template<int direction> bool turn(void *owner, const bmw::Parcel &) {
     if (direction > 0 && (page + 1) * PageSize < count) ++page;
     if (direction < 0 && page) --page;
     render(static_cast<bmw::PluginApp *>(owner));
     return true;
+}
+
+evo::app::AppRunnable settle;
+bmw::PluginApp *readerApp;
+bool settling;
+void settled(void *) {
+    settling = false;
+    render(readerApp);
 }
 
 bool openReader(bmw::PluginApp *app, const char *heading, const char *path, bool versionHeader) {
@@ -123,8 +134,15 @@ bool openReader(bmw::PluginApp *app, const char *heading, const char *path, bool
     app->updateModel(977, bmw::TextID(description ? 924 : 963));
     app->updateModel(975, bmw::TextID(description ? 967 : 965));
     app->updateModel(976, bmw::TextID(description ? 968 : 966));
+    render(app);
     app->triggerEvent(6960);
     render(app);
+    // Entering the reader again restores its last page controls once the HMI settled.
+    if (!settling) {
+        settling = true;
+        readerApp = app;
+        evo::app::postRunnable(app, settle, 600);
+    }
     return available;
 }
 }
@@ -140,6 +158,7 @@ void showAppDescription(bmw::PluginApp *app, const char *id, const char *name, c
     fprintf(stderr, "EntryStore description app=%s available=%d\n", id, available);
 }
 void registerReleaseNotes(bmw::PluginApp *app) {
+    evo::app::makeRunnable(settle, settled);
     evo::app::addAction(app, 960, turn<1>);
     evo::app::addAction(app, 961, turn<-1>);
 }

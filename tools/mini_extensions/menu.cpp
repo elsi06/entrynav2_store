@@ -80,6 +80,35 @@ void model(unsigned id, const char *value) {
     instance->updateModel(id, bmw::BasicString<unsigned short>(text));
 }
 
+// Fixed list component IDs from build.py.
+const unsigned NetworkRows = 2200, NetworkMore = 2206, SavedRows = 2210, SavedMore = 2216;
+// Last visibility sent per list control, sent again once a re-entered list settled.
+bool shown[2][7];
+void show(unsigned component, bool visible) {
+    const bool saved = component >= SavedRows;
+    shown[saved][component - (saved ? SavedRows : NetworkRows)] = visible;
+    instance->setProperty(component, 3, bmw::Parcel(visible));
+}
+AppRunnable settle;
+bool settling;
+void settled(void *) {
+    settling = false;
+    if (!active)
+        return;
+    for (unsigned i = 0; i < 7; ++i) {
+        instance->setProperty(NetworkRows + i, 3, bmw::Parcel(shown[0][i]));
+        instance->setProperty(SavedRows + i, 3, bmw::Parcel(shown[1][i]));
+    }
+}
+// Entering a state again restores what it showed when the driver left it.
+void enterList(unsigned event) {
+    instance->triggerEvent(event);
+    if (!settling) {
+        settling = true;
+        postRunnable(instance, settle, 600);
+    }
+}
+
 bool busy() {
     if (!child)
         return false;
@@ -227,8 +256,11 @@ void list() {
     if (page >= count)
         page = 0;
     model(42, child ? "Suche läuft …" : count ? "Netz auswählen" : "Keine WPA-PSK-Netze");
-    for (unsigned i = 0; i < 6; ++i)
+    for (unsigned i = 0; i < 6; ++i) {
         model(50 + i, page + i < count ? networks[page + i].ssid : "–");
+        show(NetworkRows + i, page + i < count);
+    }
+    show(NetworkMore, count > 6);
 }
 
 bool autoEnabled() {
@@ -277,8 +309,11 @@ void listProfiles() {
         return;
     }
     model(541, count ? "Netz auswählen" : "Keine gespeicherten WLANs");
-    for (unsigned i = 0; i < 6; ++i)
+    for (unsigned i = 0; i < 6; ++i) {
         model(542 + i, savedRows[i].hex[0] ? savedRows[i].name : "–");
+        show(SavedRows + i, savedRows[i].hex[0]);
+    }
+    show(SavedMore, count > 6);
 }
 
 void showAccess() {
@@ -414,7 +449,7 @@ void dispatch(int id) {
         editingProfile = false;
         savedPage = id == 300 ? 0 : savedPage + 6;
         if (id == 300)
-            instance->triggerEvent(6070);
+            enterList(6070);
         listProfiles();
     } else if (id >= 301 && id <= 306) {
         if (!savedRows[id - 301].hex[0])
@@ -433,7 +468,7 @@ void dispatch(int id) {
         if (launch("forget", profile.hex)) {
             deletingProfile = true;
             editingProfile = false;
-            instance->triggerEvent(6070);
+            enterList(6070);
         }
     } else if (id == 2) {
 #ifdef STORE_EMBEDDED_WIFI
@@ -448,7 +483,7 @@ void dispatch(int id) {
     } else if (id == 21) {
         page = 0;
         launch("scan");
-        instance->triggerEvent(6012);
+        enterList(6012);
         list();
     } else if (id == 806) {
         bool ok = launch("internet");
@@ -488,6 +523,7 @@ template <int id> bool action(void *, const bmw::Parcel &) {
 bool init(bmw::PluginApp *app) {
     active = true;
     makeRunnable(refresh, pollWorker);
+    makeRunnable(settle, settled);
     addAction(app, 7026, acceptPassword);
     addAction(app, 7027, action<27>);
     addStateHandler(app, 13, 1, networkFocus);

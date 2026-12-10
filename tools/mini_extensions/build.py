@@ -50,7 +50,7 @@ def layout(package, generated, *, store_access=False):
     register(2)
     serial = 2000
     dynamic = set()
-    def component(parent, tag, model, label=None, action=None):
+    def component(parent, tag, model, label=None, action=None, cid=None):
         nonlocal serial
         if label is None:
             if model not in dynamic:
@@ -59,8 +59,9 @@ def layout(package, generated, *, store_access=False):
                 dynamic.add(model)
         else:
             label_model(model, label)
-        attrs = {'id':str(serial), 'model':str(model)}
-        serial += 1
+        attrs = {'id':str(cid if cid is not None else serial), 'model':str(model)}
+        if cid is None:
+            serial += 1
         if action is not None:
             register(action)
             attrs['action'] = str(7000+action)
@@ -84,9 +85,10 @@ def layout(package, generated, *, store_access=False):
         component(access,'label',40)
     saved = state(70,540,'Gespeicherte WLANs')
     component(saved,'label',541)
+    # Fixed component IDs 2200-2217: menu.cpp hides empty list rows and paging on short lists.
     for i in range(6):
-        component(saved,'button',542+i,action=301+i)
-    component(saved,'button',106,'Weitere Netze',307)
+        component(saved,'button',542+i,action=301+i,cid=2210+i)
+    component(saved,'button',106,'Weitere Netze',307,cid=2216)
     profile = state(71,548,'Gespeichertes WLAN')
     component(profile,'label',549)
     component(profile,'button',116,'Verbinden',308)
@@ -100,8 +102,8 @@ def layout(package, generated, *, store_access=False):
     nets = state(12,105,'Gefundene WLANs')
     component(nets,'label',42)
     for i in range(6):
-        component(nets,'button',50+i,action=30+i)
-    component(nets,'button',106,'Weitere Netze',36)
+        component(nets,'button',50+i,action=30+i,cid=2200+i)
+    component(nets,'button',106,'Weitere Netze',36,cid=2206)
     detail = state(13,107,'WLAN verbinden')
     component(detail,'label',43)
     component(detail,'button',108,'Verbinden',24)

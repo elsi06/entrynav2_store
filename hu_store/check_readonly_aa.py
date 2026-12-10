@@ -12,7 +12,7 @@ import tempfile
 from types import SimpleNamespace
 
 from check import FILES, REPO, installed, operation
-from check_self_update import DOWN, PRESS, logged
+from check_self_update import DOWN, PRESS, UP, logged
 from check_wifi import prepare_wifi_test
 
 HERE = Path(__file__).resolve().parent
@@ -88,9 +88,11 @@ dbus-uuidgen >/tmp/lab-machine-id && mount --bind /tmp/lab-machine-id /etc/machi
             f'test "$(cat /run/entry-store-aa/current/VERSION)" = {ver}\n' + ro +
             'set -- /run/entry-store-aa-tools.*/aa-install; test "$#" = 1 && t=${1%/*}\n' +
             f'if "$t/aa-install" install {ver} /export/bad.tar {bad_hash}; then false; else test ! -e /opt/entry-store-aa; fi\n' + ro +
-            DOWN*2 + operation("install") + installed(ver, "reference") + ro + "#screenshot\n" +
+            # Offered: Install, Check for updates, Release notes, Description.
+            UP*10 + operation("install") + installed(ver, "reference") + ro + "#screenshot\n" +
             'awk \'$2=="/var/local" && $4~/noexec/{ok=1} END{exit !ok}\' /proc/mounts\n' +
-            DOWN*2 + operation("delete") + 'test ! -e /opt/entry-store-aa && test ! -L /opt/aa && test ! -L /opt/hmi/data/ro/Plugins/EntryAad\n' + ro +
+            # Installed: Restart head unit, Check for updates, Release notes, Description, Delete.
+            UP*10 + DOWN*4 + operation("delete") + 'test ! -e /opt/entry-store-aa && test ! -L /opt/aa && test ! -L /opt/hmi/data/ro/Plugins/EntryAad\n' + ro +
             f'if "$t/store-install" install android-auto {REPO} {ver} /run/missing-slot; then false; else test ! -e /opt/entry-store-aa/active; fi\n' + ro)
         disk = base / "guest.ext4"
         subprocess.run(["cp", "-c", args.image.resolve(), disk], check=True)

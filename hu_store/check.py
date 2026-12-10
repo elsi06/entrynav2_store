@@ -119,18 +119,26 @@ def controls(emulator, stable, notes, valid_hash, damaged_hash):
         if not phrase:
             raise ValueError("Expected a plain text sample in the public release notes")
         script += f"$BB grep -Fiq {shlex.quote(phrase[0])} {META}/NOTES\n"
-    script += (DOWN + PRESS + logged(HMI, f"EntryStore notes version={stable} available={int(bool(notes))}") +
+    # Newer release: Restart head unit, Update, Check for updates, Release notes, Description, Delete.
+    script += (UP * 8 + DOWN * 3 + PRESS + logged(HMI, f"EntryStore notes version={stable} available={int(bool(notes))}") +
                "#sleep 3\n#screenshot\nlab_hardkey_press BACK\n#sleep 4\n" +
                "set -- /run/entry-store-aa-tools.*/aa-install; test -x \"$1\" && verifier=$1\n" +
                f'"$verifier" update {stable} /export/incorrect-hash.tar {valid_hash}; test $? -eq 1\n' +
                installed(OLD, "previous") +
                f'"$verifier" update {stable} /export/invalid-signature.tar {damaged_hash}; test $? -eq 1\n' +
                installed(OLD, "previous") +
-               DOWN * 2 + operation("update") + installed(stable, "reference") + "#sleep 2\n#screenshot\n" +
-               operation("update", code=2) + installed(stable, "reference"))
+               # Newer release: Restart head unit, Update, Check for updates, Release notes, Description, Delete.
+               UP * 8 + DOWN + operation("update") + installed(stable, "reference") + "#sleep 2\n#screenshot\n" +
+               # The menu hides Update once current; the adapter still refuses a repeated update.
+               'set -- /run/entry-store-aa-tools.*/aa-upstream; test -x "$1" && upstream=$1\n' +
+               f'"$upstream" update {stable}; test $? -eq 2\n' + installed(stable, "reference"))
     removed = (f"test ! -e {ROOT} && test ! -L /opt/aa && test ! -L /opt/hmi/data/ro/Plugins/EntryAad\n")
-    script += (DOWN + operation("delete") + removed + UP * 2 + operation("install") +
-               installed(stable, "reference") + DOWN * 2 + operation("delete", count=2) + removed +
+    # Current with a kept slot: Restart, Check, Release notes, Description, Restore version, Delete.
+    script += (UP * 8 + DOWN * 5 + operation("delete") + removed +
+               # Removed, still offered: Install, Check, Release notes, Description.
+               UP * 8 + operation("install") + installed(stable, "reference") +
+               # Fresh install: Restart, Check, Release notes, Description, Delete.
+               UP * 8 + DOWN * 4 + operation("delete", count=2) + removed +
                '#screenshot\n"$w" off\n')
     return script
 

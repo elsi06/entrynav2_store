@@ -85,22 +85,24 @@ def other_publisher(work, seed):
 
 def controls():
     refresh = f'{TOOL} catalog-refresh; r=$?; '
-    # The dial starts on the first row. Rows are sorted by name: Bad key app, then Sample reader.
+    # An empty catalog shows only Refresh catalog, which keeps the focus while the rows appear above it.
+    # Rows are sorted by name: Bad key app, then Sample reader.
     return (hmi("repository operation=catalog-refresh result=0") + "#screenshot\n" +
             f'test "$(cat {SERIAL})" = 5 && test ! -e {SERIAL_2} && $BB cmp {SAVED} /export/expected-catalog-1.txt\n' +
             f"$BB cp /export/catalogs/current/{CATALOGS[2]}* {FEED}/ && {refresh}test $r = 0\n" +
             f'test "$(cat {SERIAL_2})" = 5 && $BB cmp {SAVED} /export/expected-catalog-2.txt\n' +
-            PRESS + hmi("catalog add=bad-key") + hmi("repository operation=catalog-add result=9") +
+            UP * 6 + PRESS + hmi("catalog add=bad-key") + hmi("repository operation=catalog-add result=9") +
             "test ! -e /var/local/data/entry-store/sources/bad-key\n#screenshot\n" +
             DOWN + PRESS + hmi(f"catalog add={APP}") + hmi("repository operation=catalog-add result=0") +
             hmi("Sample reader action=0") +
             f'test "$(cat {SOURCE}/REPO)" = {REPO} && $BB cmp {SOURCE}/KEY.pem /export/expected-key.pem && '
             f'test "$(cat {SOURCE}/CHANNEL)" = {CHANNEL}\n' +
-            PRESS + operation("check") + DOWN * 2 + PRESS + operation("install") +
+            # Not installed: Check for updates has the focus. Offered: Install comes first.
+            PRESS + operation("check") + UP * 5 + PRESS + operation("install") +
             f'test "$({EXECUTABLE})" = 1.0.0 && test "$(cat {TILES})" = "tiles 1.0.0"\n' +
             f"$BB ls -ld {DATA} | $BB grep -q '^drwx------' && echo kept > {DATA}/settings\n#screenshot\n" +
-            # Focus is on Install. Delete app data is the seventh control.
-            DOWN * 4 + PRESS + operation("purge") + f"test ! -e {DATA} && test -x {EXECUTABLE}\n" +
+            # Installed: Check for updates, Release notes, Description, Delete, Delete app data.
+            UP * 6 + DOWN * 4 + PRESS + operation("purge") + f"test ! -e {DATA} && test -x {EXECUTABLE}\n" +
             f"$BB cp /export/future/* /export/{REPO}/{CHANNEL}/\n" +
             UP * 6 + PRESS + operation("check", 10) + f'test "$({EXECUTABLE})" = 1.0.0\n#screenshot\n' +
             refresh + "test $r = 0\n" +
@@ -114,11 +116,11 @@ def controls():
             f"{TOOL} catalog-add {APP}; test $? = 7\n" +
             # Check for updates reads the newer catalog by itself. It neither offers nor installs 1.0.0.
             f"$BB cp /export/catalogs/withdrawn/* {FEED}/ && $BB cp /export/app-1.0.0/* /export/{REPO}/{CHANNEL}/\n" +
-            PRESS + operation("check", 11) + f'test "$(cat {SERIAL_2})" = 7 && test ! -e {OFFER}/VERSION\n#screenshot\n' +
+            UP * 6 + PRESS + operation("check", 11) + f'test "$(cat {SERIAL_2})" = 7 && test ! -e {OFFER}/VERSION\n#screenshot\n' +
             f"{NATIVE} install {APP} {REPO} 1.0.0; test $? = 11\n" + f'test "$({EXECUTABLE})" = 1.0.0\n' +
             # Nothing newer is available, so the app screen points to the kept previous version.
             f"$BB cp /export/app-0.9.0/* /export/{REPO}/{CHANNEL}/\n" +
-            PRESS + operation("check", 12) + "#screenshot\n")
+            UP * 6 + PRESS + operation("check", 12) + "#screenshot\n")
 
 
 def main():
@@ -148,7 +150,7 @@ def main():
         catalogs(work, seed, store_key, fingerprint(seed / "expected-key.pem"))
         other_publisher(work, seed)
         script = output / "controls.cmds"
-        script.write_text(open_repositories(emulator, 4, "catalog opened") + controls())
+        script.write_text(open_repositories(emulator, 2, "catalog opened") + controls())
         product_vm.run(SimpleNamespace(commands=script, probe=False, width=1280, height=480, display="none"),
                        run_dir=output, seed_dir=seed, persistent_image=image)
         verify(output, script)

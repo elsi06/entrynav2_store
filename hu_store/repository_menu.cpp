@@ -32,6 +32,33 @@ const char *operation;
 char input[141], fingerprint[65];
 bool previewReady, reviewed;
 
+// Fixed component IDs from repository_layout.py.
+const unsigned RepositoryRows = 10900, RepositoryNext = 10904, CatalogRows = 10910, CatalogNext = 10914;
+// Last visibility sent per list control, sent again once a re-entered list settled.
+bool shown[2][pageSize + 1];
+void show(unsigned component, bool visible) {
+    const bool catalogList = component >= CatalogRows;
+    shown[catalogList][component - (catalogList ? CatalogRows : RepositoryRows)] = visible;
+    instance->setProperty(component, 3, bmw::Parcel(visible));
+}
+evo::app::AppRunnable settle;
+bool settling;
+void settled(void *) {
+    settling = false;
+    for (unsigned i = 0; i <= pageSize; ++i) {
+        instance->setProperty(RepositoryRows + i, 3, bmw::Parcel(shown[0][i]));
+        instance->setProperty(CatalogRows + i, 3, bmw::Parcel(shown[1][i]));
+    }
+}
+// Entering a state again restores what it showed when the driver left it.
+void enter(unsigned event) {
+    instance->triggerEvent(event);
+    if (!settling) {
+        settling = true;
+        evo::app::postRunnable(instance, settle, 600);
+    }
+}
+
 void text(unsigned model, const char *value) {
     unsigned short data[160] = {};
     for (size_t i = 0; i < 159 && value[i]; ++i)
@@ -84,8 +111,11 @@ void listing(const char *message = nullptr) {
     char status[96];
     snprintf(status, sizeof(status), "Saved repositories: %u", found);
     text(1110, message ? message : status);
-    for (unsigned i = 0; i < pageSize; ++i)
+    for (unsigned i = 0; i < pageSize; ++i) {
         text(1120 + i, rows[i].id[0] ? rows[i].name : "");
+        show(RepositoryRows + i, rows[i].id[0]);
+    }
+    show(RepositoryNext, found > pageSize);
 }
 
 bool added(const Source &entry, Source *saved = nullptr) {
@@ -129,15 +159,20 @@ void catalogListing(const char *message = nullptr) {
     char status[96];
     if (!f)
         snprintf(status, sizeof(status), "No catalog yet. Select Refresh catalog.");
+    else if (found > pageSize)
+        snprintf(status, sizeof(status), "Apps in catalog: %u (page %u of %u)", found, catalogPage + 1,
+                 (found + pageSize - 1) / pageSize);
     else
-        snprintf(status, sizeof(status), "Apps in catalog: %u (page %u)", found, catalogPage + 1);
+        snprintf(status, sizeof(status), "Apps in catalog: %u", found);
     text(1140, message ? message : status);
     for (unsigned i = 0; i < pageSize; ++i) {
         char label[64] = {};
         if (catalogRows[i].id[0])
             snprintf(label, sizeof(label), "%s%s", catalogRows[i].name, added(catalogRows[i]) ? " (added)" : "");
         text(1141 + i, label);
+        show(CatalogRows + i, catalogRows[i].id[0]);
     }
+    show(CatalogNext, found > pageSize);
 }
 
 void editor(const char *message = nullptr) {
@@ -206,7 +241,7 @@ void finished(void *) {
     } else {
         previewReady = false;
         page = 0;
-        instance->triggerEvent(9000);
+        enter(9000);
         listing("Repository added");
     }
 }
@@ -235,7 +270,7 @@ bool action(void *, const bmw::Parcel &) {
         previewReady = false;
         catalogPage = 0;
         if (id == 5120)
-            instance->triggerEvent(9004);
+            enter(9004);
         bool saved = access(catalogFile, R_OK) == 0;
         if (id == 5126 || !saved)
             catalogListing(start("catalog-refresh", nullptr) ? "Refreshing catalog..." : "Could not start refresh");
@@ -265,7 +300,7 @@ bool action(void *, const bmw::Parcel &) {
     } else if (id == 5100 || id == 5105) {
         previewReady = false;
         page = 0;
-        instance->triggerEvent(9000);
+        enter(9000);
         listing();
         fprintf(stderr, "EntryStore repositories opened\n");
     } else if (id == 5101) {
@@ -309,5 +344,6 @@ void registerRepositories(bmw::PluginApp *app) {
     using evo::app::addAction;
     instance = app;
     evo::app::makeRunnable(poll, finished);
+    evo::app::makeRunnable(settle, settled);
 #include "repository_actions.inc"
 }

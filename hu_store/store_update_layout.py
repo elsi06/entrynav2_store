@@ -33,9 +33,11 @@ def extend(package, actions):
         3762: ("Bild und Ton setzen kurz aus.", "Display and audio will pause."),
         3763: ("Stromversorgung sicherstellen.", "Keep power connected."),
         3764: ("Zustimmen und aktualisieren", "Agree and update"),
+        3770: ("Headunit neu starten", "Restart head unit"),
+        3771: ("Android Auto beim Start laden.", "Load Android Auto on startup."),
         968: ("Previous page", "Previous page"),
     }
-    for model_id, text_id in ((940, 930), (941, 931), (942, 932), (945, 938), (946, 963), (974, 938), (977, 963), (975, 965), (976, 966)):
+    for model_id, text_id in ((940, 930), (941, 931), (942, 932), (945, 938), (946, 963), (3770, 3770), (974, 938), (977, 963), (975, 965), (976, 966)):
         model = ET.SubElement(app.find("models"), "textIdModel", id=str(model_id), textId=str(text_id))
         ET.SubElement(model, "synonyms")
     for model_id in (*range(3740, 3744), 3760, 3761, 3762):
@@ -43,11 +45,17 @@ def extend(package, actions):
         ET.SubElement(model, "synonyms")
     for model_id in (943, 944, 970, 971, 972, 973):
         ET.SubElement(app.find("models"), "raDataModel", id=str(model_id))
-    for action_id in (950, 951, 952, 953, 960, 961, 3746, 3747):
+    for action_id in (950, 951, 952, 953, 960, 961, 3746, 3747, 3772):
         ET.SubElement(app.find("actions"), "raAction", id=str(action_id))
+    app_controls = app.find('./hmiStates/hmiState[@id="90"]/components')
+    first_button = list(app_controls).index(app_controls.find("button"))
+    app_controls.insert(first_button, ET.Element("button", id="3773", model="3770", action="3772"))
     home = app.find('./hmiStates/hmiState[@id="10"]/components')
     ET.SubElement(home, "button", id="2940", model="940", action="950")
     ET.SubElement(app.find("events"), "focusEvent", id="6950", target="95")
+    # Opening Store settings focuses Update store when offered, otherwise the check.
+    ET.SubElement(app.find("events"), "focusEvent", id="6951", target="2944")
+    ET.SubElement(app.find("events"), "focusEvent", id="6952", target="2945")
     panel = ET.SubElement(app.find("hmiStates"), "hmiState", id="95", text="Store", textModel="940")
     controls = ET.SubElement(panel, "components")
     for i, model in enumerate((943, 944, 945)):

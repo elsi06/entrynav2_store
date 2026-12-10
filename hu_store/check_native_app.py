@@ -48,9 +48,11 @@ def commands(emulator):
     def result(operation, code=0, count=1):
         return wait("/run/hmi.log", f"EntryStore Sample reader operation={operation} result={code}", count)
     down = "lab_knob_turn -1\n#sleep 2\n"
-    up = "lab_knob_turn 1\n#sleep 2\n"
     press = "lab_knob_press\n#sleep 3\n"
-    top = "lab_knob_turn 1\n#sleep 1\n" * 8  # the dial stops at the first row
+    top = "lab_knob_turn 1\n#sleep 1\n" * 10  # the dial stops at the first visible control
+    def at(row):
+        # The app screen lists only the controls that apply to the app's state.
+        return top + down*row + press
     def review(listed, count=1):
         return wait("/run/hmi.log", f"EntryStore Sample reader review={listed}", count) + "#screenshot\n"
     approved = f"/var/local/data/entry-store/permissions/{APP}"
@@ -62,33 +64,35 @@ def commands(emulator):
             "lab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n" + down*3 +
             wait("/run/dlt-receive.log","Preview for entryPoint of app 'MiniExtensions'") +
             press + wait("/run/dlt-receive.log","recording state 10 for app") +
-            down*2 + press + wait("/run/hmi.log","EntryStore Sample reader action=0") +
-            press + result("check") + f'test "$($BB cat {offer}/PERMISSIONS)" = network\n' +
-            # Install opens the review on Cancel; leaving installs nothing.
-            down*2 + press + review("network") + press +
+            down*2 + press + wait("/run/hmi.log","EntryStore Sample reader action=0") + "#screenshot\n" +
+            # Not installed and not checked: Check for updates, Description. The check has the focus.
+            press + result("check") + f'test "$($BB cat {offer}/PERMISSIONS)" = network\n#screenshot\n' +
+            # Offered: Install, Check, Release notes, Description. Install opens the review on Cancel.
+            at(0) + review("network") + press +
             wait("/run/hmi.log", "EntryStore Sample reader review=cancel") + f"test ! -e {slots}\n" +
-            top + down*2 + press + review("network", 2) +
-            down + press + result("install") +
-            f'test "$({binpath})" = 1.0.0 && test "$($BB cat {approved}/1.0.0)" = network\n' +
+            at(0) + review("network", 2) + down + press + result("install") +
+            f'test "$({binpath})" = 1.0.0 && test "$($BB cat {approved}/1.0.0)" = network\n#screenshot\n' +
+            # Installed: Check, Release notes, Description, Delete, Delete app data.
             f"$BB cp /export/new-release/* {feed}/\n" +
-            top + press + result("check", count=2) + f'test "$($BB cat {offer}/NEW_PERMISSIONS)" = wifi\n' +
-            down + press + wait("/run/hmi.log","EntryStore notes version=1.1.0 available=1") + "#screenshot\n" +
-            "lab_hardkey_press BACK\n#sleep 4\n" + top + down*3 +
+            at(0) + result("check", count=2) + f'test "$($BB cat {offer}/NEW_PERMISSIONS)" = wifi\n' +
+            # Newer release: Update, Check, Release notes, Description, Delete, Delete app data.
+            at(2) + wait("/run/hmi.log","EntryStore notes version=1.1.0 available=1") + "#screenshot\n" +
+            "lab_hardkey_press BACK\n#sleep 4\n" +
             f"$BB cp {feed}/bin--reader /tmp/original-reader && $BB cp {feed}/RELEASE_NOTES.txt {feed}/bin--reader\n" +
             # The last review ended on Install; a new one still opens on Cancel.
-            press + review("wifi") + press + wait("/run/hmi.log", "EntryStore Sample reader review=cancel", 2) +
-            top + down*3 + press + review("wifi", 2) + down + press + result("update",5) +
+            at(0) + review("wifi") + press + wait("/run/hmi.log", "EntryStore Sample reader review=cancel", 2) +
+            at(0) + review("wifi", 2) + down + press + result("update",5) +
             f'test "$({binpath})" = 1.0.0\n' +
-            f"$BB cp /tmp/original-reader {feed}/bin--reader\n" + top + down*3 + press + review("wifi", 3) +
+            f"$BB cp /tmp/original-reader {feed}/bin--reader\n" + at(0) + review("wifi", 3) +
             down + press + result("update") +
             f'test "$({binpath})" = 1.1.0 && test "$($BB cat {approved}/1.1.0)" = network,wifi && '
             f'test -e {approved}/1.0.0\n#screenshot\n' +
-            # The update keeps 1.0.0 behind previous; the last button on the app screen restores it once.
-            f'test "$($BB readlink {slots}/previous)" = 1.0.0\n' + top + down*7 + press + result("rollback") +
+            # Up to date with a kept slot: Check, Release notes, Description, Restore version 1.0.0, Delete, Delete app data.
+            f'test "$($BB readlink {slots}/previous)" = 1.0.0\n' + at(3) + result("rollback") +
             f'test "$({binpath})" = 1.0.0 && test ! -e {slots}/previous && test ! -e {slots}/1.1.0\n#screenshot\n' +
-            press + f'test "$($BB readlink {slots}/active)" = 1.0.0\n' +
-            up*3 + press + result("delete") + f"test ! -e {slots} && test ! -e {approved}\n")
-
+            f'test "$($BB readlink {slots}/active)" = 1.0.0\n' +
+            # Rolled back, 1.1.0 offered again: Update, Check, Release notes, Description, Delete, Delete app data.
+            at(4) + result("delete") + f"test ! -e {slots} && test ! -e {approved}\n#screenshot\n")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

@@ -1,0 +1,11 @@
+Übersichtlichere Menüs: Jede App zeigt nur noch die Aktionen, die gerade möglich sind. Installieren erscheint erst nach der Suche nach Updates, Aktualisieren nur bei einer neueren Version, Löschen nur bei installierter App. Die wichtigste Aktion steht oben und ist beim Öffnen ausgewählt.
+
+Store-Einstellungen stehen jetzt am Ende des Apps-Menüs. Store aktualisieren und Versionshinweise erscheinen erst, wenn eine neuere Version gefunden wurde.
+
+Leere Listenzeilen und unnötiges Blättern entfallen im App-Katalog, bei Repositories, WLAN-Listen und Versionshinweisen.
+
+Für Android Auto gibt es den Knopf Headunit neu starten. Er startet die Headunit neu und lädt so eine neu installierte Version. Abbrechen ist vorausgewählt.
+
+Lizenz: Ab 0.2.4 steht der Store unter PolyForm Noncommercial 1.0.0. Kommerzielle Nutzung nur mit Erlaubnis von elsi06. Frühere Versionen behalten die MIT-Lizenz.
+
+Nur bei geparktem Fahrzeug und mit gesicherter Stromversorgung aktualisieren oder neu starten. Ein Update kann fehlschlagen und iDrive dauerhaft außer Betrieb setzen. Nutzung auf eigenes Risiko.
