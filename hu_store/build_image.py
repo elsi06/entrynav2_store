@@ -32,7 +32,8 @@ def store_layout(package, actions, catalog, repository_actions):
     home = app.find('./hmiStates/hmiState[@id="10"]')
     home.set("text", "Apps")
     wifi = app.find('./hmiStates/hmiState[@id="11"]/components')
-    ET.SubElement(wifi, "button", id="2901", model="811", action="806")
+    wifi.insert(list(wifi).index(wifi.find('button[@model="540"]')),
+                ET.Element("button", id="2901", model="811", action="806"))
     ET.SubElement(app.find("actions"), "raAction", id="806")
     ET.SubElement(ET.SubElement(app.find("models"), "textIdModel", id="811", textId="811"), "synonyms")
     home_controls = home.find("components")
@@ -145,7 +146,7 @@ def main():
         from build import arm_compiler
         catalog = app_catalog.load(args.app_catalog)
         app_catalog.build(tmp, arm_compiler(), catalog, args.catalog_url)
-        sources = ["-include", str(HERE / "aa_menu.hpp"), "-include", str(HERE / "store_update_menu.hpp"),
+        sources = ["-DSTORE_EMBEDDED_WIFI", "-include", str(HERE / "aa_menu.hpp"), "-include", str(HERE / "store_update_menu.hpp"),
                    "-I", tmp, HERE / "aa_menu.cpp", HERE / "repository_menu.cpp", HERE / "store_update_menu.cpp", HERE / "release_notes.cpp", HERE / "app_payload.cpp"]
         wifi_builder.build(emulator, kit, extend_layout=lambda pkg, actions: store_layout(pkg, actions, catalog, tmp / "repository_actions.inc"), extra_sources=sources)
         with (kit / NAME / "NOTICE").open("a") as notice:

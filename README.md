@@ -1,6 +1,29 @@
 # EntryNav2 Store
 
-EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. In-vehicle testing is still pending. [Download the beta](https://github.com/elsi06/entrynav2_store/releases/tag/v0.1.0-beta.1)
+EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the beta](https://github.com/elsi06/entrynav2_store/releases/tag/v0.1.0-beta.1)
+
+## First installation on a parked EntryEvo
+
+Build a fresh image as described below, then package the Store for the matching firmware build. The package contains the ARM plugin, publisher key and Wi-Fi helpers. The vehicle supplies its own HMI, firmware and WLAN binaries.
+
+```sh
+python3 hu_store/package_first_install.py artifacts/hu-store/store.ext4 artifacts/hu-store/entrynav2-store-armhf.tar.gz
+```
+
+Use your existing authenticated SSH connection to copy the archive to a private temporary directory on the head unit. Compare its SHA-256 digest with the local archive, extract it there, and run the following commands with the vehicle parked and ignition on.
+
+```sh
+sh entrynav2-store/first_install.sh check
+sh entrynav2-store/first_install.sh install
+```
+
+The installer checks the firmware build, all payload hashes and the plugin's shared libraries. It activates the plugin after verifying the installed files and restores the original root mount mode. Repeating the command with the same package verifies the installation. Restart the head unit normally and open **Media/Radio → Apps**. This initial hardware installation keeps the OEM HMI launcher. Install the vehicle updater described below to enable signed slot updates on this hardware. App installation, updates and deletion require writable application paths; the vehicle normally mounts its root filesystem read-only.
+
+### Retrofit the vehicle updater on an existing hardware installation
+
+For the initial 0.2.0 kit on firmware build 202402191339, build the current image and run `python3 hu_store/package_retrofit.py IMAGE updater.tgz`. Copy the kit over the authenticated ENET connection, verify its SHA-256 against the local file, and extract it into a private directory. Run `sh entry-store-updater/install.sh check`, then `sh entry-store-updater/install.sh install` and `systemctl daemon-reload`. The installer restores the original root mount mode before it exits. It leaves the original slot A available under `/opt/entry-store/slots/A`.
+
+The vehicle stores new slots on the persistent data partition. The OEM HMI service runs a short preparation hook before its normal executable. Stage a signed release from Store settings, start the HMI normally, then open **Apps** to confirm the trial. If Apps never opens, the next HMI start restores the previous slot. The downloader requires working DHCP DNS and authenticated HTTPS to the configured release channel through the home WLAN.
 
 ## Build and open the Store
 
@@ -20,7 +43,7 @@ python3 ../EntryEvo-Emulator/android_auto/persistent_vm.py run artifacts/hu-stor
 
 ## Use the iDrive menu
 
-Open **Media/Radio → Apps**. Home Wi-Fi setup is available offline from the first boot. Scan for visible WPA-PSK networks, select one, enter its password with the controller, and connect. The menu displays the DHCP address after a successful connection. You can reconnect using the saved credential, check internet access against the GitHub API, or disconnect. Press **BACK** to return one level.
+Open **Media/Radio → Apps**. Home Wi-Fi setup is available offline from the first boot. Scan for visible WPA-PSK networks, select one, enter its password with the controller, and connect. The menu displays the DHCP address after a successful connection. Open **Heim-WLAN → Gespeicherte WLANs** to reconnect, enable or disable **Automatisch verbinden** for each network, or delete a profile. Automatic connection is off by default. On HMI startup the Store tries the enabled profiles together. Manually disconnecting pauses reconnection for the rest of the boot. Deleting the active profile also disconnects it. The internet check contacts the GitHub API. Press **BACK** to return one level.
 
 Connect to home Wi-Fi, open an app, then select **Check for updates**. The app screen shows the installed version and the available release. Use **Release notes**, **Install**, **Update**, or **Delete** in the same menu for each catalog entry. If the app declares permissions, **Install** first opens a screen listing them. Confirm with **Install** or leave with **Cancel**. **Update** shows only permissions the installed version did not have. Deletion works offline. The HMI loads new or updated plugins at its next startup. Store apps keep their settings in a private data directory across updates and removal. Select **Delete app data** to erase it.
 
@@ -33,7 +56,7 @@ Open **Apps → Store settings → Check for updates** to see the installed vers
 
 Select **Update store** to download the release into the second installation slot. You can keep using the current menu during the download. Once the Store reports that the update is ready, the next regular HMI start tries the new slot.
 
-The startup helper confirms the update after the HMI loads the plugin library from the candidate slot and reports successful integration. If the HMI exits during the trial or confirmation takes more than about 150 seconds, the helper switches back to the previous slot and restarts the HMI. An interrupted trial also reverts at the next boot. Each slot contains the Store plugin, menu, translations, and images. The startup helper, Wi-Fi utilities, saved network profiles, and installed apps live outside those slots.
+The startup helper confirms the update after the HMI loads the plugin library from the candidate slot and reports successful integration. If the HMI exits during the trial or confirmation takes more than about 150 seconds, the helper switches back to the previous slot and restarts the HMI. An interrupted trial also reverts at the next boot. Each slot contains the Store plugin, menu, translations, and images. The startup helper, saved network profiles, and installed apps live outside those slots. The signed plugin also carries the Wi-Fi worker used by its menu.
 
 ### Publish a Store release
 

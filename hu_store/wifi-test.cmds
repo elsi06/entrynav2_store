@@ -25,3 +25,11 @@ ip route show table 32182 && ip rule show
 "$w" off && test ! -e /sys/class/net/minihome && test ! -e /run/mini-extensions/store-source
 "$w" connect 53746f72654c6162 </dev/null && test -s /run/mini-extensions/lease
 "$w" off && ip route show default >/tmp/store-default-after && cmp /tmp/store-default-before /tmp/store-default-after && ! ip rule show | grep -q '^22182:'
+hex=53746f72654c6162; prefs=/var/local/data/mini-extensions; run=/run/mini-extensions
+rm -f "$run/paused"; "$w" restore && test ! -e /sys/class/net/minihome && test -s "$prefs/$hex"
+"$w" auto-on "$hex" && test -f "$prefs/auto/$hex"
+"$w" restore && test "$(cat "$run/current")" = "$hex" && test -s "$run/lease"
+"$w" off && "$w" restore && test ! -e /sys/class/net/minihome
+rm -f "$run/paused"; "$w" auto-off "$hex" && "$w" restore && test ! -e /sys/class/net/minihome && test -s "$prefs/$hex"
+"$w" connect "$hex" </dev/null && "$w" auto-on "$hex" && "$w" forget "$hex" && test ! -e "$prefs/$hex" && test ! -e "$prefs/auto/$hex" && test ! -e /sys/class/net/minihome
+"$w" connect "$hex" </export/psk && "$w" off

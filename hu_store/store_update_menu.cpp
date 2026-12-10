@@ -104,3 +104,26 @@ void registerStoreUpdate(bmw::PluginApp *app) {
     evo::app::addAction(app, 952, handle<952>);
     evo::app::addAction(app, 953, handle<953>);
 }
+
+// Called only when the driver opens Apps, after the OEM integrated the plugin.
+void confirmStoreTrial() {
+    const char *trial = "/var/local/data/entry-store/updater/trial";
+    FILE *record = fopen(trial, "r");
+    if (!record) return;
+    char pair[8] = {};
+    bool valid = fgets(pair, sizeof(pair), record) && (!strcmp(pair, "A B\n") || !strcmp(pair, "B A\n"));
+    fclose(record);
+    if (!valid) return;
+    char expected[128];
+    snprintf(expected, sizeof(expected), " /var/local/data/entry-store/updater/slots/%c/libMiniExtensions.so\n", pair[2]);
+    FILE *maps = fopen("/proc/self/maps", "r");
+    if (!maps) return;
+    char line[512];
+    while (fgets(line, sizeof(line), maps)) {
+        if (strstr(line, expected)) {
+            unlink(trial);
+            break;
+        }
+    }
+    fclose(maps);
+}

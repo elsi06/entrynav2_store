@@ -5,13 +5,16 @@ root=/opt/entry-store
 bb=/bin/busybox.nosuid
 openssl=/usr/bin/openssl
 real=/opt/hmi/bin/store-original/HmiMain3D
-slots=$root/slots
+state=$root
+vehicle=/var/local/data/entry-store/updater
+if [ "$(readlink "$state/current")" = "$vehicle/current" ]; then state=$vehicle; fi
+slots=$state/slots
 files="VERSION libMiniExtensions.so MiniExtensions.manifest MiniExtensions.xml MiniExtensions_ALL_Texts.zip MiniExtensions_ALL_Images.zip LICENSE.md NOTICE"
 
 log() { printf '%s\n' "$*" >>/run/entry-store-boot.log; }
 
 current_slot() {
-    case "$("$bb" readlink "$root/current")" in
+    case "$("$bb" readlink "$state/current")" in
         slots/A) echo A ;;
         slots/B) echo B ;;
         *) return 1 ;;
@@ -38,21 +41,21 @@ stop_candidate() {
 
 rollback() {
     "$root/store-switch" "$prior"
-    "$bb" rm -f "$root/trial"
+    "$bb" rm -f "$state/trial"
     "$bb" sync
     log "rollback $("$bb" cat "$slots/$prior/VERSION")"
 }
 
 boot() {
     # An interrupted trial is never promoted on the following boot.
-    if [ -f "$root/trial" ]; then
-        read_record "$root/trial" && rollback
+    if [ -f "$state/trial" ]; then
+        read_record "$state/trial" && rollback
         exec "$real" "$@"
     fi
-    [ -f "$root/pending" ] || exec "$real" "$@"
-    read_record "$root/pending" || exec "$real" "$@"
+    [ -f "$state/pending" ] || exec "$real" "$@"
+    read_record "$state/pending" || exec "$real" "$@"
     [ "$(current_slot)" = "$prior" ] || exec "$real" "$@"
-    "$bb" mv "$root/pending" "$root/trial"
+    "$bb" mv "$state/pending" "$state/trial"
     "$bb" sync
     if ! "$root/store-switch" "$candidate"; then
         rollback
@@ -74,7 +77,7 @@ boot() {
            "$bb" grep -E "integratePluginApplication\(UUID: 'MiniExtensions', Name: 'MiniExtensions', Id: [0-9]+\) finished, bSuccessful: true" >/dev/null; then
             "$bb" sleep 2
             kill -0 "$child" 2>/dev/null || break
-            "$bb" rm -f "$root/trial"
+            "$bb" rm -f "$state/trial"
             "$bb" sync
             log "confirmed $("$bb" cat "$slots/$candidate/VERSION")"
             wait "$child"
@@ -132,7 +135,9 @@ update() {
     # The UI compares the notes generation (line one) with the offered version.
     # Clear both on each refresh so failed or withdrawn metadata cannot linger.
     "$bb" rm -f /run/entry-store-available /run/entry-store-notes
-    work=$("$bb" mktemp -d "$root/.fetch.XXXXXX")
+    scratch=/run
+    [ "$operation" = check ] || scratch=$state
+    work=$("$bb" mktemp -d "$scratch/.fetch.XXXXXX")
     trap '"$bb" rm -rf "$work"' EXIT
     fetch MANIFEST
     fetch MANIFEST.sig
@@ -168,11 +173,11 @@ update() {
         exit 1
     }' || exit 2
     [ "$operation" = stage ] || return 0
-    [ ! -e "$root/trial" ]
+    [ ! -e "$state/trial" ]
     case "$prior" in A) candidate=B ;; B) candidate=A ;; esac
-    if [ -e "$root/pending" ]; then
+    if [ -e "$state/pending" ]; then
         # Never overwrite a slot which is already scheduled for boot.
-        read_record "$root/pending"
+        read_record "$state/pending"
         [ "$("$bb" cat "$slots/$candidate/VERSION")" = "$version" ]
         return
     fi
@@ -187,12 +192,31 @@ update() {
     "$bb" rm -rf "$slots/$candidate"
     "$bb" mv "$work" "$slots/$candidate"
     "$bb" sync
-    printf '%s %s\n' "$prior" "$candidate" > "$root/.pending-next"
-    "$bb" mv "$root/.pending-next" "$root/pending"
+    printf '%s %s\n' "$prior" "$candidate" > "$state/.pending-next"
+    "$bb" mv "$state/.pending-next" "$state/pending"
     "$bb" sync
 }
 
+# This hook runs immediately before the OEM HMI, which remains the service main PID.
+# A trial that was never confirmed in the actual Apps menu reverts on the next start.
+prepare_vehicle() {
+    [ "$state" = "$vehicle" ] || return 0
+    exec 9>/run/entry-store-update.lock
+    "$bb" flock -n 9 || return 0
+    if [ -f "$state/trial" ]; then
+        read_record "$state/trial" || return 1
+        rollback
+    elif [ -f "$state/pending" ]; then
+        read_record "$state/pending" && [ "$(current_slot)" = "$prior" ] || return 1
+        "$bb" mv "$state/pending" "$state/trial"
+        "$bb" sync
+        "$root/store-switch" "$candidate"
+        log "trial $("$bb" cat "$slots/$candidate/VERSION")"
+    fi
+}
+
 case "${1:-}" in
+    prepare-vehicle) prepare_vehicle ;;
     boot) shift; boot "$@" ;;
     stage|check) update "$1" ;;
     *) exit 1 ;;

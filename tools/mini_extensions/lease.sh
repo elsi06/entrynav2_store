@@ -13,6 +13,7 @@ case "$1" in
         rm -f /run/mini-extensions/lease;;
 esac
 
-if [ -x /opt/mini-extensions/store-network.sh ]; then
-    /opt/mini-extensions/store-network.sh "$1"
+network=$(dirname "$0")/store-network.sh
+if [ -x "$network" ]; then
+    "$network" "$1"
 fi

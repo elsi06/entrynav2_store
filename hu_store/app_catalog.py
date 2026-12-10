@@ -69,6 +69,9 @@ def build(directory, compiler, catalog, url=CATALOG_URL):
         "store-description-text": [HERE / "description_text.c"],
     }.items():
         subprocess.run([*compiler, *sources, "-o", helpers / name], check=True)
+    for name in ("wifi.sh", "lease.sh"):
+        shutil.copyfile(HERE.parent / "tools/mini_extensions" / name, helpers / name)
+    shutil.copyfile(HERE / "store-network.sh", helpers / "store-network.sh")
     reserved = {"android-auto", "entryaad", "miniextensions"} | {entry["id"] for entry in catalog}
     (helpers / "reserved-ids").write_text("\n".join(sorted(reserved)) + "\n", encoding="ascii")
     repositories = {"jiraiya43/entrynav2-android-auto"} | {entry["repository"].lower() for entry in catalog}

@@ -104,7 +104,10 @@ def main():
                 return (f"for i in $(seq 1 35); do grep -q '{pattern}' {message} && break; sleep 1; done; "
                         f"grep -q '{pattern}' {message}\n")
             with script.open("a") as controls:
-                controls.write("rm /var/local/data/mini-extensions/53746f72654c6162\n" + setup + "lab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n" +
+                controls.write('"$w" auto-on "$hex" && rm -f "$run/paused"\n' + setup +
+                               'for i in $(seq 1 40); do test -s "$run/lease" && break; sleep 1; done; '
+                               'test "$(cat "$run/current")" = "$hex" && test -s "$run/lease"\n' +
+                               '"$w" forget "$hex"\nlab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n' +
                                down*3 + press + press + "#screenshot\n" + press +
                                wait_message("Suche abgeschlossen") + "#sleep 2\n#screenshot\n" +
                                press + down + press + press + down*2 +
@@ -112,9 +115,15 @@ def main():
                                down*5 + press + wait_message("^Verbunden$") + "#sleep 3\n#screenshot\n" +
                                down*3 + press + wait_message("Heim-WLAN erreichbar") +
                                "#sleep 3\n#screenshot\nlab_knob_turn 1\n#sleep 1\n" + press +
-                               wait_message("deaktiviert") + "test ! -e /sys/class/net/minihome\n")
+                               wait_message("deaktiviert") + "test ! -e /sys/class/net/minihome\n" +
+                               down*2 + press + press + down + press + wait_message("Automatisch verbinden: ein") +
+                               'test -f "$prefs/auto/$hex"\n' + press + wait_message("Automatisch verbinden: aus") +
+                               'test ! -e "$prefs/auto/$hex"\n' + down + press + down + press +
+                               wait_message("WLAN gel") + 'test ! -e "$prefs/$hex"\n')
         if args.github:
             with script.open("a") as controls:
+                if args.menu:
+                    controls.write('"$w" connect "$hex" </export/psk && "$w" off\n')
                 controls.write((HERE/"wifi-github.cmds").read_text())
         cfg = SimpleNamespace(commands=script,probe=False,display="none",width=1280,height=480)
         disk = temp/"test.ext4"

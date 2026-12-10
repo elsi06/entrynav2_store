@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <glob.h>
+#include <sys/stat.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -12,10 +14,21 @@ extern char **environ;
 extern "C" int PKCS5_PBKDF2_HMAC_SHA1(const char *, int, const unsigned char *, int, int, int,
                                       unsigned char *);
 
+#ifdef STORE_EMBEDDED_WIFI
+const char *appToolDirectory();
+#endif
+
 namespace {
 using namespace evo::app;
 bmw::PluginApp *instance;
-const char *const helper = "/opt/mini-extensions/wifi.sh";
+const char profiles[] = "/var/local/data/mini-extensions";
+struct SavedNetwork {
+    char hex[65];
+    char name[33];
+};
+SavedNetwork savedRows[6], profile;
+size_t savedPage;
+bool editingProfile, deletingProfile;
 struct Network {
     char ssid[33];
     size_t size;
@@ -79,6 +92,15 @@ bool busy() {
 bool launch(const char *op, const char *hex = nullptr, const char *key = "") {
     if (child)
         return false;
+#ifdef STORE_EMBEDDED_WIFI
+    const char *dir = appToolDirectory();
+    if (!dir)
+        return false;
+    char helper[256];
+    snprintf(helper, sizeof(helper), "%s/wifi.sh", dir);
+#else
+    const char helper[] = "/opt/mini-extensions/wifi.sh";
+#endif
     int input[2];
     if (pipe(input))
         return false;
@@ -208,6 +230,56 @@ void list() {
         model(50 + i, page + i < count ? networks[page + i].ssid : "–");
 }
 
+bool autoEnabled() {
+    char path[160];
+    snprintf(path, sizeof(path), "%s/auto/%s", profiles, profile.hex);
+    return access(path, F_OK) == 0;
+}
+
+void showProfile() {
+    model(549, profile.name);
+    model(550, autoEnabled() ? "Automatisch verbinden: ein" : "Automatisch verbinden: aus");
+}
+
+bool readProfileName(const char *path, SavedNetwork &entry) {
+    const char *hex = strrchr(path, '/') + 1;
+    const size_t n = strlen(hex);
+    struct stat st;
+    if (!n || n > 64 || n % 2 || strspn(hex, "0123456789abcdef") != n ||
+        lstat(path, &st) || !S_ISREG(st.st_mode))
+        return false;
+    strcpy(entry.hex, hex);
+    for (size_t i = 0; i < n; i += 2) {
+        char c = digit(hex[i]) * 16 + digit(hex[i+1]);
+        entry.name[i/2] = c ? c : '?';
+    }
+    return true;
+}
+
+void listProfiles() {
+    glob_t paths = {};
+    glob("/var/local/data/mini-extensions/[0-9a-f]*", 0, nullptr, &paths);
+    size_t count = 0;
+    memset(savedRows, 0, sizeof(savedRows));
+    for (size_t i = 0; i < paths.gl_pathc; ++i) {
+        SavedNetwork item = {};
+        if (!readProfileName(paths.gl_pathv[i], item))
+            continue;
+        if (count >= savedPage && count - savedPage < 6)
+            savedRows[count - savedPage] = item;
+        ++count;
+    }
+    globfree(&paths);
+    if (savedPage && savedPage >= count) {
+        savedPage = 0;
+        listProfiles();
+        return;
+    }
+    model(541, count ? "Netz auswählen" : "Keine gespeicherten WLANs");
+    for (unsigned i = 0; i < 6; ++i)
+        model(542 + i, savedRows[i].hex[0] ? savedRows[i].name : "–");
+}
+
 void pollWorker(void *) {
     if (!active)
         return;
@@ -217,6 +289,12 @@ void pollWorker(void *) {
     }
     if (scanning)
         list();
+    if (editingProfile)
+        showProfile();
+    if (deletingProfile) {
+        deletingProfile = false;
+        listProfiles();
+    }
     status();
 }
 
@@ -254,7 +332,35 @@ void passwordStatus() {
 }
 
 void dispatch(int id) {
-    if (id == 2) {
+    if (id == 300 || id == 307) {
+        editingProfile = false;
+        savedPage = id == 300 ? 0 : savedPage + 6;
+        if (id == 300)
+            instance->triggerEvent(6070);
+        listProfiles();
+    } else if (id >= 301 && id <= 306) {
+        if (!savedRows[id - 301].hex[0])
+            return;
+        profile = savedRows[id - 301];
+        editingProfile = true;
+        showProfile();
+        status();
+        instance->triggerEvent(6071);
+    } else if (id == 308 || id == 309) {
+        const char *op = id == 308 ? "connect" : autoEnabled() ? "auto-off" : "auto-on";
+        status(launch(op, profile.hex) ? "Bitte warten …" : "Vorgang läuft");
+    } else if (id == 310 || id == 311) {
+        instance->triggerEvent(id == 310 ? 6072 : 6071);
+    } else if (id == 312) {
+        if (launch("forget", profile.hex)) {
+            deletingProfile = true;
+            editingProfile = false;
+            instance->triggerEvent(6070);
+        }
+    } else if (id == 2) {
+#ifdef STORE_EMBEDDED_WIFI
+        confirmStoreTrial();
+#endif
         clearPassword();
         instance->triggerEvent(6010);
     } else if (id == 20) {
@@ -308,7 +414,10 @@ bool init(bmw::PluginApp *app) {
     active = true;
     makeRunnable(refresh, pollWorker);
 #include "actions.inc"
-    return app->onInit();
+    bool ok = app->onInit();
+    if (ok && access("/var/local/data/mini-extensions/auto", F_OK) == 0)
+        launch("restore");
+    return ok;
 }
 void finalize(bmw::PluginApp *app) {
     active = false;

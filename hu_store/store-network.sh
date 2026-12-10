@@ -7,6 +7,9 @@ run=/run/mini-extensions
 table=32182
 priority=22182
 
+# Older HU kernels lack policy routing. Never let a table operation affect the main table.
+ip -4 rule show >/dev/null 2>&1 || exit 0
+
 clear_path() {
     if [ -s "$run/store-source" ]; then
         read -r old < "$run/store-source"
