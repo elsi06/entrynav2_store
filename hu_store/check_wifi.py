@@ -122,18 +122,18 @@ def main():
                                'test "$(cat "$run/current")" = "$hex" && test -s "$run/lease"\n' +
                                '"$w" forget "$hex"\nlab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n' +
                                down*3 + open_apps + press + wait_state(11) + "#screenshot\n" + press +
-                               wait_message("Suche abgeschlossen") + "#sleep 2\n#screenshot\n" +
+                               wait_message("^@wifi_scan_done$") + "#sleep 2\n#screenshot\n" +
                                press + wait_state(13) + down + press + wait_state(14) + "#screenshot\n" +
                                ("lab_knob_press\n#sleep 0.8\n"*8) + "#screenshot\nlab_knob_turn 14\n#sleep 2\nlab_knob_turn 1\n#sleep 2\n#screenshot\n" + press + "#screenshot\n" +
                                down + press + "#screenshot\n" + press + up*2 + press +
-                               wait_message("^Verbunden$") + 'cmp "$prefs/$hex" /export/psk\n' + "#sleep 3\n#screenshot\n" +
-                               down*3 + press + wait_message("Heim-WLAN erreichbar") +
+                               wait_message("^@wifi_connected$") + 'cmp "$prefs/$hex" /export/psk\n' + "#sleep 3\n#screenshot\n" +
+                               down*3 + press + wait_message("^@wifi_github_ok$") +
                                "#sleep 3\n#screenshot\nlab_knob_turn 1\n#sleep 1\n" + press +
-                               wait_message("deaktiviert") + "test ! -e /sys/class/net/minihome\n" +
-                               down*2 + press + press + down + press + wait_message("Automatisch verbinden: ein") +
-                               'test -f "$prefs/auto/$hex"\n' + press + wait_message("Automatisch verbinden: aus") +
+                               wait_message("^@wifi_disabled$") + "test ! -e /sys/class/net/minihome\n" +
+                               down*2 + press + press + down + press + wait_message("^@wifi_auto_on$") +
+                               'test -f "$prefs/auto/$hex"\n' + press + wait_message("^@wifi_auto_off$") +
                                'test ! -e "$prefs/auto/$hex"\n' + down + press + down + press +
-                               wait_message("WLAN gel") + 'test ! -e "$prefs/$hex"\n')
+                               wait_message("^@wifi_deleted$") + 'test ! -e "$prefs/$hex"\n')
         if args.github:
             with script.open("a") as controls:
                 if args.menu:

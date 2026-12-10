@@ -8,34 +8,34 @@ def extend(package, actions):
     tree = ET.parse(path)
     app = tree.find("pluginApp")
     labels = {
-        930: ("Store-Einstellungen", "Store settings"),
-        931: ("Store aktualisieren", "Update store"),
-        932: ("Nach Updates suchen", "Check for updates"),
-        933: ("Update wird geprüft …", "Checking update …"),
-        934: ("Bereit für den nächsten HMI-Start", "Ready for next HMI start"),
-        935: ("Store ist aktuell", "Store is up to date"),
-        936: ("Update fehlgeschlagen", "Update failed"),
-        937: ("Update verfügbar", "Update available"),
-        938: ("", ""),
-        963: ("Versionshinweise", "Release notes"),
-        964: ("Keine Versionshinweise verfügbar", "No release notes available"),
-        965: ("Weiterblättern", "Next page"),
-        966: ("Zurückblättern", "Previous page"),
-        967: ("Next page", "Next page"),
-        3740: ("iDrive neu starten", "Restart iDrive"),
-        3741: ("Nur geparkt. Auf eigenes Risiko.", "Park first. Use at your own risk."),
-        3742: ("Abbrechen", "Cancel"),
-        3743: ("Zustimmen und neu starten", "Agree and restart"),
-        3744: ("Neustart angefordert", "Restart requested"),
-        3745: ("Neustart fehlgeschlagen", "Restart failed"),
-        3760: ("Update kann fehlschlagen.", "The update may fail."),
-        3761: ("iDrive kann dauerhaft ausfallen.", "iDrive may stop working permanently."),
-        3762: ("Bild und Ton setzen kurz aus.", "Display and audio will pause."),
-        3763: ("Stromversorgung sicherstellen.", "Keep power connected."),
-        3764: ("Zustimmen und aktualisieren", "Agree and update"),
-        3770: ("Headunit neu starten", "Restart head unit"),
-        3771: ("Android Auto beim Start laden.", "Load Android Auto on startup."),
-        968: ("Previous page", "Previous page"),
+        930: 'Store settings',
+        931: 'Update store',
+        932: 'Check for updates',
+        933: 'Checking update …',
+        934: 'Ready for next HMI start',
+        935: 'Store is up to date',
+        936: 'Update failed',
+        937: 'Update available',
+        938: '',
+        963: 'Release notes',
+        964: 'No release notes available',
+        965: 'Next page',
+        966: 'Previous page',
+        967: 'Next page',
+        3740: 'Restart iDrive',
+        3741: 'Park first. Use at your own risk.',
+        3742: 'Cancel',
+        3743: 'Agree and restart',
+        3744: 'Restart requested',
+        3745: 'Restart failed',
+        3760: 'The update may fail.',
+        3761: 'iDrive may stop working permanently.',
+        3762: 'Display and audio will pause.',
+        3763: 'Keep power connected.',
+        3764: 'Agree and update',
+        3770: 'Restart head unit',
+        3771: 'Load Android Auto on startup.',
+        968: 'Previous page',
     }
     for model_id, text_id in ((940, 930), (941, 931), (942, 932), (945, 938), (946, 963), (3770, 3770), (974, 938), (977, 963), (975, 965), (976, 966)):
         model = ET.SubElement(app.find("models"), "textIdModel", id=str(model_id), textId=str(text_id))
@@ -88,9 +88,8 @@ def extend(package, actions):
     with zipfile.ZipFile(path) as catalog:
         originals = {name: catalog.read(name) for name in catalog.namelist()}
     with zipfile.ZipFile(path, "w") as catalog:
+        extra = "".join(f"{key}={value}\n" for key, value in labels.items()).encode()
         for name, data in originals.items():
-            language = 0 if name == "de.txt" else 1
-            extra = "".join(f"{key}={values[language]}\n" for key, values in labels.items())
-            catalog.writestr(name, data.rstrip(b"\n") + b"\n" + extra.encode())
+            catalog.writestr(name, data.rstrip(b"\n") + b"\n" + extra)
     with actions.open("a") as stream:
         stream.write("    ::registerStoreUpdate(app);\n")

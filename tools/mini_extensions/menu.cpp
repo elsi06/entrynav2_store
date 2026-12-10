@@ -1,5 +1,6 @@
 // Native front end for the offline home-Wi-Fi helper on EntryEvo.
 #include "bmw_framework.hpp"
+#include "store_texts.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -170,21 +171,23 @@ bool line(const char *path, char *buf, size_t size) {
     return ok;
 }
 
-void status(const char *note = nullptr) {
+using namespace storetext;
+// Fixed texts go to textIdModel rows, which the HMI shows in the iDrive language (store_texts.h).
+void textId(unsigned id, unsigned text) {
+    instance->updateModel(id, bmw::TextID(text));
+}
+
+void status(unsigned note = 0) {
     char text[160] = {};
-    if (note)
-        model(40, note);
-    else if (child)
-        model(40, "Bitte warten …");
-    else if (line("/run/mini-extensions/message", text, sizeof(text)))
-        model(40, text);
-    else
-        model(40, "Heim-WLAN bereit");
+    unsigned shown = note;
+    // wifi.sh names its last result as @key.
+    if (!shown && child)
+        shown = T_WIFI_WAIT;
+    if (!shown && line("/run/mini-extensions/message", text, sizeof(text)))
+        shown = lookup(text);
+    textId(40, shown ? shown : T_WIFI_READY);
     char ip[32] = {};
-    if (line("/run/mini-extensions/lease", ip, sizeof(ip)))
-        snprintf(text, sizeof(text), "IP: %s", ip);
-    else
-        snprintf(text, sizeof(text), "Keine WLAN-Adresse");
+    snprintf(text, sizeof(text), "IP: %s", line("/run/mini-extensions/lease", ip, sizeof(ip)) ? ip : "\xe2\x80\x93");
     model(41, text);
 }
 
@@ -255,7 +258,7 @@ void list() {
     loadNetworks();
     if (page >= count)
         page = 0;
-    model(42, child ? "Suche läuft …" : count ? "Netz auswählen" : "Keine WPA-PSK-Netze");
+    textId(42, child ? T_WIFI_SEARCHING : count ? T_WIFI_SELECT : T_WIFI_NONE_FOUND);
     for (unsigned i = 0; i < 6; ++i) {
         model(50 + i, page + i < count ? networks[page + i].ssid : "–");
         show(NetworkRows + i, page + i < count);
@@ -271,7 +274,7 @@ bool autoEnabled() {
 
 void showProfile() {
     model(549, profile.name);
-    model(550, autoEnabled() ? "Automatisch verbinden: ein" : "Automatisch verbinden: aus");
+    textId(550, autoEnabled() ? T_WIFI_AUTO_ON : T_WIFI_AUTO_OFF);
 }
 
 bool readProfileName(const char *path, SavedNetwork &entry) {
@@ -308,7 +311,7 @@ void listProfiles() {
         listProfiles();
         return;
     }
-    model(541, count ? "Netz auswählen" : "Keine gespeicherten WLANs");
+    textId(541, count ? T_WIFI_SELECT : T_WIFI_NO_SAVED);
     for (unsigned i = 0; i < 6; ++i) {
         model(542 + i, savedRows[i].hex[0] ? savedRows[i].name : "–");
         show(SavedRows + i, savedRows[i].hex[0]);
@@ -345,7 +348,7 @@ void pollWorker(void *) {
 }
 
 void showPassword() {
-    model(45, visiblePassword ? "Passwort verbergen" : "Passwort anzeigen");
+    textId(45, visiblePassword ? T_WIFI_HIDE_PASSWORD : T_WIFI_SHOW_PASSWORD);
     if (visiblePassword && length)
         model(46, password);
     else if (length) {
@@ -381,7 +384,7 @@ void connect(bool saved) {
         if (length < 8 || !PKCS5_PBKDF2_HMAC_SHA1(
                               password, length, reinterpret_cast<const unsigned char *>(selected.ssid),
                               selected.size, 4096, 32, derived)) {
-            status("WLAN-Passwort: 8 bis 63 Bytes erforderlich");
+            status(T_WIFI_PASSWORD_LENGTH);
             return;
         }
         for (size_t i = 0; i < 32; ++i)
@@ -398,7 +401,7 @@ void connect(bool saved) {
     volatile unsigned char *d = derived;
     for (size_t i = 0; i < sizeof(derived); ++i)
         d[i] = 0;
-    status(ok ? "Verbindung wird aufgebaut …" : "Vorgang läuft oder Start fehlgeschlagen");
+    status(ok ? T_WIFI_CONNECTING : T_WIFI_BUSY_OR_FAILED);
 }
 
 // The result action carries the complete UTF-16 string when the driver selects OK.
@@ -429,7 +432,7 @@ bool acceptPassword(void *, const bmw::Parcel &value) {
     }
     visiblePassword = false;
     showPassword();
-    status(length >= 8 ? "Passwort übernommen" : "WLAN-Passwort: 8 bis 63 Bytes erforderlich");
+    status(length >= 8 ? T_WIFI_PASSWORD_SET : T_WIFI_PASSWORD_LENGTH);
     instance->triggerEvent(6013);
     return true;
 }
@@ -443,7 +446,7 @@ void dispatch(int id) {
         char mode[16] = "github";
         line("/var/local/data/mini-extensions/access-mode", mode, sizeof(mode));
         const char *choice = id == 314 ? "github" : "full";
-        status(launch("set-access", !strcmp(mode,choice) ? "off" : choice) ? "Bitte warten …" : "Vorgang läuft");
+        status(launch("set-access", !strcmp(mode,choice) ? "off" : choice) ? T_WIFI_WAIT : T_WIFI_BUSY);
         showAccess();
     } else if (id == 300 || id == 307) {
         editingProfile = false;
@@ -461,7 +464,7 @@ void dispatch(int id) {
         instance->triggerEvent(6071);
     } else if (id == 308 || id == 309) {
         const char *op = id == 308 ? "connect" : autoEnabled() ? "auto-off" : "auto-on";
-        status(launch(op, profile.hex) ? "Bitte warten …" : "Vorgang läuft");
+        status(launch(op, profile.hex) ? T_WIFI_WAIT : T_WIFI_BUSY);
     } else if (id == 310 || id == 311) {
         instance->triggerEvent(id == 310 ? 6072 : 6071);
     } else if (id == 312) {
@@ -487,12 +490,12 @@ void dispatch(int id) {
         list();
     } else if (id == 806) {
         bool ok = launch("internet");
-        status(ok ? "Prüfung läuft …" : "Vorgang läuft");
+        status(ok ? T_WIFI_CHECKING : T_WIFI_BUSY);
     } else if (id == 22)
         status();
     else if (id == 23) {
         bool ok = launch("off");
-        status(ok ? "WLAN wird getrennt" : "Vorgang läuft");
+        status(ok ? T_WIFI_DISCONNECTING : T_WIFI_BUSY);
     } else if (id == 36) {
         page += 6;
         list();
@@ -512,7 +515,7 @@ void dispatch(int id) {
         visiblePassword = !visiblePassword && length;
         showPassword();
         if (!length)
-            status("Zuerst Passwort eingeben");
+            status(T_WIFI_PASSWORD_FIRST);
     }
 }
 

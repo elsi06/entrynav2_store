@@ -15,7 +15,7 @@ def main():
     parser.add_argument("image", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--android-auto", action="store_true", help="test the installed app’s head unit restart")
-    parser.add_argument("--version", default="0.2.4")
+    parser.add_argument("--version", default="0.2.5")
     parser.add_argument("--emulator", type=Path, default=Path(__file__).resolve().parents[2] / "EntryEvo-Emulator")
     args = parser.parse_args()
     emulator = args.emulator.resolve()

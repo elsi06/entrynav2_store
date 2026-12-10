@@ -34,6 +34,14 @@ def extend(package, generated):
     def line(parent, number):
         ET.SubElement(parent, "label", id=str(next(serial)), model=model(number))
 
+    def message(parent, number):
+        """A row for fixed messages: repository_menu.cpp sets a text ID, shown in the iDrive language."""
+        if number not in models:
+            models.add(number)
+            node = ET.SubElement(app.find("models"), "textIdModel", id=str(number), textId="938")
+            ET.SubElement(node, "synonyms")
+        ET.SubElement(parent, "label", id=str(next(serial)), model=str(number))
+
     def state(number, title):
         ET.SubElement(app.find("events"), "focusEvent", id=str(8000 + number), target=str(number))
         panel = ET.SubElement(app.find("hmiStates"), "hmiState", id=str(number), text=title,
@@ -43,7 +51,7 @@ def extend(package, generated):
     home = app.find('./hmiStates/hmiState[@id="10"]/components')
     listing = state(1000, "Repositories")
     button(home, 12000, 5100, "Repositories")
-    line(listing, 1110)
+    message(listing, 1110)
     button(listing, 1710, 5101, "Add repository")
     # Fixed component IDs: repository_menu.cpp hides empty rows and paging on short lists.
     for i in range(4):
@@ -53,13 +61,14 @@ def extend(package, generated):
     # build_image.order_home places App catalog before Repositories in the Apps menu.
     catalog = state(1004, "App catalog")
     button(home, 12010, 5120, "App catalog")
-    line(catalog, 1140)
+    message(catalog, 1140)
     for i in range(4):
         button(catalog, 1141 + i, 5121 + i, component=10910 + i)
     button(catalog, 1718, 5125, "Next page", component=10914)
     button(catalog, 1719, 5126, "Refresh catalog")
 
     keyboard = state(1001, "GitHub owner/repository")
+    message(keyboard, 1112)
     line(keyboard, 1111)
     button(keyboard, 1712, 5102, "Look up repository")
     button(keyboard, 1713, 5103, "Backspace")
@@ -74,6 +83,7 @@ def extend(package, generated):
     review = state(1003, "Publisher SHA-256 (2/2)")
     for number in (1131, 1135, 1136):
         line(review, number)
+    message(review, 1137)
     button(review, 1714, 5104, "Trust and add")
     button(review, 1717, 5107, "Previous")
     button(review, 1715, 5105, "Cancel")

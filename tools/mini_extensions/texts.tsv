@@ -1,0 +1,166 @@
+# Translations of the Store's iDrive texts. Columns are separated by one tab character.
+# Rows without id and key translate a layout label by its English text wherever it appears.
+# Rows with id and key are runtime messages of the C++ menus (bmw::TextID) and helper scripts (@key).
+# Add a language by adding a column named like the locale's language (fr, es, it, nl, ...).
+# An empty cell keeps the English text for that language.
+id	key	en	de
+		Apps	Apps
+		Home Wi-Fi	Heim-WLAN
+		Search networks	Netze suchen
+		Refresh status	Status aktualisieren
+		Turn off home Wi-Fi	Heim-WLAN deaktivieren
+		Networks found	Gefundene WLANs
+		More networks	Weitere Netze
+		Connect to network	WLAN verbinden
+		Connect	Verbinden
+		Enter password	Passwort eingeben
+		Saved networks	Gespeicherte WLANs
+		Saved network	Gespeichertes WLAN
+		Delete network	WLAN löschen
+		Cancel	Abbrechen
+		Delete network permanently	WLAN endgültig löschen
+		Internet access	Internetzugriff
+		GitHub only (Store and apps)	Nur GitHub (Store und Apps)
+		Full internet access	Freier Internetzugriff
+		Check internet	Internet prüfen
+		MINI Extensions	MINI Erweiterungen
+		Check for updates	Nach Updates suchen
+		Release notes	Versionshinweise
+		Install	Installieren
+		Update	Aktualisieren
+		Delete	Löschen
+		Description	Beschreibung
+		No description available	Keine Beschreibung verfügbar
+		Delete app data	App-Daten löschen
+		Store settings	Store-Einstellungen
+		Update store	Store aktualisieren
+		Checking update …	Update wird geprüft …
+		Ready for next HMI start	Bereit für nächsten HMI-Start
+		Store is up to date	Store ist aktuell
+		Update failed	Update fehlgeschlagen
+		Update available	Update verfügbar
+		No release notes available	Keine Versionshinweise verfügbar
+		Next page	Weiterblättern
+		Previous page	Zurückblättern
+		Add repository	Repository hinzufügen
+		Look up repository	Repository suchen
+		Backspace	Zeichen löschen
+		Trust and add	Vertrauen und hinzufügen
+		Next: verify key	Weiter: Schlüssel prüfen
+		Previous	Zurück
+		Refresh catalog	Katalog aktualisieren
+		Restart iDrive	iDrive neu starten
+		Park first. Use at your own risk.	Nur geparkt. Auf eigenes Risiko.
+		Agree and restart	Zustimmen und neu starten
+		Restart requested	Neustart angefordert
+		Restart failed	Neustart fehlgeschlagen
+		The update may fail.	Update kann fehlschlagen.
+		iDrive may stop working permanently.	iDrive kann dauerhaft ausfallen.
+		Display and audio will pause.	Bild und Ton setzen kurz aus.
+		Keep power connected.	Stromversorgung sicherstellen.
+		Agree and update	Zustimmen und aktualisieren
+		Restart head unit	Headunit neu starten
+		Load Android Auto on startup.	Android Auto beim Start laden.
+		Repositories	Repositories
+		GitHub owner/repository	GitHub-Inhaber/Repository
+		Publisher SHA-256 (1/2)	Publisher-SHA-256 (1/2)
+		Publisher SHA-256 (2/2)	Publisher-SHA-256 (2/2)
+		App catalog	App-Katalog
+		Permissions	Berechtigungen
+# App screen (aa_menu.cpp)
+20000	app_not_installed	Not installed	Nicht installiert
+20001	app_installed	Installed	Installiert
+20002	app_external	Installed outside the Store	Außerhalb des Stores installiert
+20003	app_update_available	Update available	Update verfügbar
+20004	app_up_to_date	Up to date	Aktuell
+20005	app_ready_to_install	Ready to install	Bereit zur Installation
+20006	restore_previous	Restore previous version	Vorherige Version wiederherstellen
+20010	status_working	Working …	Wird ausgeführt …
+20011	status_failed	Operation failed	Vorgang fehlgeschlagen
+20012	status_restored	Restored. Restart HMI to load.	Wiederhergestellt. HMI neu starten.
+20013	status_managed_elsewhere	Managed outside this source	Von anderer Quelle verwaltet
+20014	status_no_previous	No previous version	Keine vorherige Version
+20015	status_rollback_failed	Rollback failed	Wiederherstellung fehlgeschlagen
+20016	status_removed	Removed	Entfernt
+20017	status_data_deleted	App data deleted	App-Daten gelöscht
+20018	status_installed	Installed. Restart HMI to load.	Installiert. HMI neu starten.
+20019	status_up_to_date	Already up to date	Bereits aktuell
+20020	status_check_again	Check for updates again	Erneut nach Updates suchen
+20021	status_download_failed	Download failed. Check Wi-Fi.	Download gescheitert. WLAN prüfen.
+20022	status_description_invalid	Description verification failed	Beschreibung ungültig
+20023	status_release_invalid	Release verification failed	Release-Prüfung fehlgeschlagen
+20024	status_installer_refused	Installer refused the change	Installer lehnt Änderung ab
+20025	status_store_update_required	Store update required	Store-Update erforderlich
+20026	status_withdrawn	Release withdrawn	Release zurückgezogen
+20027	status_withdrawn_restore	Withdrawn: restore previous version	Zurückgezogen: alte Version laden
+20028	status_no_app_data	No Store-managed app data	Keine Store-App-Daten
+20029	status_check_first	Check for updates first	Zuerst nach Updates suchen
+20030	status_cannot_start	Could not start app manager	App-Verwaltung startet nicht
+20031	status_canceled	Canceled	Abgebrochen
+20032	status_restart_requested	Restart requested	Neustart angefordert
+20033	status_restart_failed	Restart failed	Neustart fehlgeschlagen
+# Permission review (aa_menu.cpp)
+20050	review_install	This app uses (declared):	Diese App nutzt (laut Angabe):
+20051	review_update	The update also uses (declared):	Zusätzlich genutzt (laut Angabe):
+20052	perm_background	Background: runs without a screen	Hintergrund: läuft ohne Bildschirm
+20053	perm_network	Network: own internet connections	Netzwerk: eigene Verbindungen
+20054	perm_system_files	System files: outside app data	Systemdateien: außerhalb App-Daten
+20055	perm_vehicle_bus	Vehicle bus: messages, diagnostics	Fahrzeugbus: Nachrichten, Diagnose
+20056	perm_wifi	Wi-Fi: reads or changes settings	WLAN: liest/ändert Einstellungen
+20057	perm_other	Other permission	Sonstige Berechtigung
+# Repositories and app catalog (repository_menu.cpp)
+20100	repos_select	Select a repository	Repository auswählen
+20101	repos_none	No repositories yet	Noch keine Repositories
+20102	repo_enter	Enter owner/repository	Inhaber/Repository eingeben
+20103	repo_invalid	Invalid repository or publisher key	Repository oder Schlüssel ungültig
+20104	repo_storage	Repository storage unavailable	Repository-Speicher fehlt
+20105	repo_registered	App or repository already added	App/Repository schon vorhanden
+20106	repo_failed	Repository operation failed	Repository-Vorgang fehlgeschlagen
+20107	repo_added	Repository added	Repository hinzugefügt
+20108	repo_looking_up	Looking up repository …	Repository wird gesucht …
+20109	repo_lookup_failed	Could not start lookup	Suche konnte nicht starten
+20110	repo_saving	Saving repository …	Repository wird gespeichert …
+20111	repo_save_failed	Could not save repository	Speichern fehlgeschlagen
+20120	catalog_none	No catalog yet. Select Refresh.	Kein Katalog. Bitte aktualisieren.
+20121	catalog_select	Select an app	App auswählen
+20122	catalog_empty	No apps in catalog	Keine Apps im Katalog
+20123	catalog_newer	Saved catalog is newer	Gespeicherter Katalog ist neuer
+20124	catalog_key_differs	Publisher key differs from catalog	Schlüssel passt nicht zum Katalog
+20125	catalog_download_failed	Catalog download failed	Katalog-Download fehlgeschlagen
+20126	catalog_invalid	Catalog verification failed	Katalog-Prüfung fehlgeschlagen
+20127	catalog_refreshing	Refreshing catalog …	Katalog wird aktualisiert …
+20128	catalog_refresh_failed	Could not start refresh	Aktualisierung startet nicht
+20129	catalog_id_taken	App ID used by another repository	App-ID gehört anderem Repository
+20130	catalog_adding	Adding app …	App wird hinzugefügt …
+# Home Wi-Fi (menu.cpp and wifi.sh, which writes @key to /run/mini-extensions/message)
+20200	wifi_wait	Please wait …	Bitte warten …
+20201	wifi_ready	Home Wi-Fi ready	Heim-WLAN bereit
+20202	wifi_searching	Searching …	Suche läuft …
+20203	wifi_select	Select a network	Netz auswählen
+20204	wifi_none_found	No WPA-PSK networks	Keine WPA-PSK-Netze
+20205	wifi_auto_on	Connect automatically: on	Automatisch verbinden: ein
+20206	wifi_auto_off	Connect automatically: off	Automatisch verbinden: aus
+20207	wifi_no_saved	No saved networks	Keine gespeicherten WLANs
+20208	wifi_hide_password	Hide password	Passwort verbergen
+20209	wifi_show_password	Show password	Passwort anzeigen
+20210	wifi_password_length	Password: 8 to 63 bytes	Passwort: 8 bis 63 Bytes nötig
+20211	wifi_connecting	Connecting …	Verbindung wird aufgebaut …
+20212	wifi_busy_or_failed	Busy or could not start	Belegt oder Startfehler
+20213	wifi_password_set	Password entered	Passwort übernommen
+20214	wifi_busy	Busy	Vorgang läuft
+20215	wifi_checking	Checking …	Prüfung läuft …
+20216	wifi_disconnecting	Disconnecting Wi-Fi	WLAN wird getrennt
+20217	wifi_password_first	Enter the password first	Zuerst Passwort eingeben
+20220	wifi_disabled	Home Wi-Fi turned off	Heim-WLAN deaktiviert
+20221	wifi_scan_failed	Wi-Fi search failed	WLAN-Suche fehlgeschlagen
+20222	wifi_scan_done	Search complete	Suche abgeschlossen
+20223	wifi_access_saved	Internet access saved	Internetzugriff gespeichert
+20224	wifi_access_failed	Could not set internet access	Internetzugriff nicht gespeichert
+20225	wifi_github_ok	GitHub reachable over home Wi-Fi	GitHub über Heim-WLAN erreichbar
+20226	wifi_github_failed	GitHub not reachable over Wi-Fi	GitHub über WLAN nicht erreichbar
+20227	wifi_deleted	Network deleted	WLAN gelöscht
+20228	wifi_key_required	Wi-Fi key required	WLAN-Schlüssel erforderlich
+20229	wifi_login_failed	Sign-in failed: check key or signal	Fehler: Schlüssel/Empfang prüfen
+20230	wifi_dhcp_failed	Connected, DHCP failed	Verbunden, DHCP fehlgeschlagen
+20231	wifi_no_dhcp	No DHCP address	Keine DHCP-Adresse
+20232	wifi_connected	Connected	Verbunden

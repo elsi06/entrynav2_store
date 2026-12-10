@@ -10,5 +10,5 @@ sed 's/192\.0\.2\.20/10.0.2.20/;s/192\.0\.2\.21/10.0.2.21/;s/192\.0\.2\.1/10.0.2
 : >/tmp/store-leases
 ip netns exec storetest udhcpd /tmp/public-dhcp.conf
 "$w" connect 53746f72654c6162 </dev/null && test "$(cat /run/mini-extensions/store-dns)" = 10.0.2.3
-"$w" internet && grep -q 'Heim-WLAN erreichbar' /run/mini-extensions/message
+"$w" internet && grep -q '^@wifi_github_ok$' /run/mini-extensions/message
 "$w" off
