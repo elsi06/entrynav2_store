@@ -1,5 +1,8 @@
 # EntryNav2 Store
 
+> [!WARNING]
+> Installing or modifying this software can brick your head unit. Recovery may require professional service or replacement, at your expense. Provided AS IS; use at your own risk, subject to applicable law. [Read the risk and liability disclaimer](DISCLAIMER.md).
+
 EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the beta](https://github.com/elsi06/entrynav2_store/releases/tag/v0.1.0-beta.1)
 
 ## First installation on a parked EntryEvo
@@ -179,3 +182,11 @@ python3 hu_store/check_catalog.py artifacts/hu-store/catalog-test
 ```
 
 `hu_store/check_catalog.py` builds an image that trusts a temporary Store key, serves a signed catalog over the simulated home WLAN, and adds and installs an app from it in iDrive. It also checks that a repository with a different key, an older catalog and a forged catalog are refused.
+
+## License
+
+The original code and documentation in this repository are available under the [MIT License](LICENSE). `hu_store/vendor/` keeps the license of the vendored cJSON library.
+
+The build downloads the plugin framework and manifest template from [EntryNav2 (EntryEvo) Android Auto](https://github.com/Jiraiya43/EntryNav2-Android-Auto), which is licensed under PolyForm Noncommercial 1.0.0. Built Store packages and releases contain that code and ship its `LICENSE.md` and `NOTICE`; their use is subject to those terms as well.
+
+Use of this software is at your own risk; see the [risk and liability disclaimer](DISCLAIMER.md).
