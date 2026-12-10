@@ -3,7 +3,7 @@
 > [!WARNING]
 > Installing or modifying this software can brick your head unit. Recovery may require professional service or replacement, at your expense. Provided AS IS; use at your own risk, subject to applicable law. [Read the risk and liability disclaimer](DISCLAIMER.md).
 
-EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the beta](https://github.com/elsi06/entrynav2_store/releases/tag/v0.1.0-beta.1)
+EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the beta](https://github.com/elsi06/entrynav2_store/releases)
 
 From Store 0.2.2, connecting to home Wi-Fi enables GitHub access by default for the Store catalog, app installations, and Store and app updates. Change or disable it in **Apps → Heim-WLAN → Internetzugriff**. [Home Wi-Fi networking](#home-wi-fi-networking)
 
@@ -75,7 +75,7 @@ Build with `--export-store-plugin <directory>` to export the plugin. Package and
 python3 hu_store/store_release.py plugin release-assets --version 0.1.0 --signing-key /path/to/private-key.pem --notes release-notes.txt
 ```
 
-Attach the files in `release-assets/` to the GitHub prerelease under their original names. Publish exactly those files at the root of `beta-channel` in one commit. For the first release, create that branch with its own history. Before activating an update, the head unit verifies the manifest's RSA signature and each file's SHA-256 digest. Keep the private signing key with the publisher and firmware images in the local lab.
+Attach the files in `release-assets/` to the GitHub prerelease under their original names, together with the repository’s `LICENSE` and `DISCLAIMER.md`. Publish the signed package files from `release-assets/` at the root of `beta-channel` in one commit. Each installed slot carries the project license and disclaimer in its signed `NOTICE` alongside the third-party notices. For the first release, create that branch with its own history. Before activating an update, the head unit verifies the manifest's RSA signature and each file's SHA-256 digest. Keep the private signing key with the publisher and firmware images in the local lab.
 
 ### Release the publisher action
 

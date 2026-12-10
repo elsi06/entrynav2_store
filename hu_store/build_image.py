@@ -151,6 +151,11 @@ def main():
         wifi_builder.build(emulator, kit, extend_layout=lambda pkg, actions: store_layout(pkg, actions, catalog, tmp / "repository_actions.inc"), extra_sources=sources)
         with (kit / NAME / "NOTICE").open("a") as notice:
             notice.write("\ncJSON v1.7.19\n" + (HERE / "vendor/LICENSE-cJSON").read_text())
+        # Existing vehicle updaters accept a fixed set of signed slot files.
+        with (kit / NAME / "NOTICE").open("ab") as notice:
+            for name in ("LICENSE", "DISCLAIMER.md"):
+                notice.write(f"\nEntryNav2 Store — {name}\n\n".encode("utf-8"))
+                notice.write((HERE.parent / name).read_bytes())
         helpers = kit / "mini-extensions"
         ca = args.ca_bundle.read_bytes()
         if b"-----BEGIN CERTIFICATE-----" not in ca or b"PRIVATE KEY" in ca:
