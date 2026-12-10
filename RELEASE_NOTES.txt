@@ -1,7 +1,5 @@
-GitHub ist im Heim-WLAN standardmäßig für den Store-Katalog, App-Installationen sowie Store- und App-Updates freigegeben. Unter „Heim-WLAN → Internetzugriff“ lässt sich der Zugang abschalten oder auf freien ausgehenden IPv4-Zugriff umstellen. Die Auswahl bleibt gespeichert.
+Android Auto lässt sich im Store über Heim-WLAN installieren, aktualisieren und entfernen. Ein ENET-Kabel ist dafür nicht erforderlich.
 
-WLAN-Passwörter lassen sich mit der nativen MINI-Texteingabe eingeben. Vor dem Verbinden kann der neu eingegebene Schlüssel zur Kontrolle angezeigt werden.
+Store-Updates und der anschließende Neustart der Headunit erfordern ab Version 0.2.3 jeweils deine Zustimmung. Abbrechen ist vorausgewählt. Das Update von 0.2.2 auf 0.2.3 verwendet noch die bisherigen Dialoge.
 
-Nach einem bereitgestellten Store-Update kann iDrive im geparkten Fahrzeug direkt über das Store-Menü neu gestartet werden.
-
-Projektlizenz und Haftungshinweis sind im signierten NOTICE und als eigene Dateien im GitHub-Release enthalten.
+Nur bei geparktem Fahrzeug und mit gesicherter Stromversorgung durchführen. Ein Update kann fehlschlagen und iDrive dauerhaft außer Betrieb setzen. Beim Neustart fallen Anzeige und Audio vorübergehend aus. Nutzung auf eigenes Risiko.
