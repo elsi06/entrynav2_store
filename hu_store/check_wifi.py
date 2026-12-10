@@ -108,14 +108,22 @@ def main():
             def wait_message(pattern):
                 return (f"for i in $(seq 1 35); do grep -q '{pattern}' {message} && break; sleep 1; done; "
                         f"grep -q '{pattern}' {message}\n")
+            def wait_state(sid):
+                pattern = f"recording state {sid} for app"
+                return (f"for i in $(seq 1 30); do grep -aq '{pattern}' /run/dlt-receive.log "
+                        f"&& break; sleep 1; done; grep -aq '{pattern}' /run/dlt-receive.log\n#sleep 2\n")
+            # The first press can start the plugin before its menu callback is registered.
+            open_apps = ("for attempt in 1 2 3; do lab_knob_press; for i in $(seq 1 9); do "
+                         "grep -aq 'recording state 10 for app' /run/dlt-receive.log && break 2; "
+                         "sleep 1; done; done\n" + wait_state(10))
             with script.open("a") as controls:
                 controls.write('"$w" auto-on "$hex" && rm -f "$run/paused"\n' + setup +
                                'for i in $(seq 1 40); do test -s "$run/lease" && break; sleep 1; done; '
                                'test "$(cat "$run/current")" = "$hex" && test -s "$run/lease"\n' +
                                '"$w" forget "$hex"\nlab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n' +
-                               down*3 + press + press + "#screenshot\n" + press +
+                               down*3 + open_apps + press + wait_state(11) + "#screenshot\n" + press +
                                wait_message("Suche abgeschlossen") + "#sleep 2\n#screenshot\n" +
-                               press + down + press + "#screenshot\n" +
+                               press + wait_state(13) + down + press + wait_state(14) + "#screenshot\n" +
                                ("lab_knob_press\n#sleep 0.8\n"*8) + "#screenshot\nlab_knob_turn 14\n#sleep 2\nlab_knob_turn 1\n#sleep 2\n#screenshot\n" + press + "#screenshot\n" +
                                down + press + "#screenshot\n" + press + up*2 + press +
                                wait_message("^Verbunden$") + 'cmp "$prefs/$hex" /export/psk\n' + "#sleep 3\n#screenshot\n" +

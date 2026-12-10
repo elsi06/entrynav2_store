@@ -54,7 +54,8 @@ def layout(package, generated, *, store_access=False):
         nonlocal serial
         if label is None:
             if model not in dynamic:
-                sub(models, 'raDataModel', id=str(model))
+                model_type = 'raBoolModel' if tag == 'checkbox' else 'raDataModel'
+                sub(models, model_type, id=str(model))
                 dynamic.add(model)
         else:
             label_model(model, label)
