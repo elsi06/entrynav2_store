@@ -29,7 +29,7 @@ def main():
     sources = {"slots/A/" + name: "/opt/entry-store/slots/A/" + name for name in plugin}
     for name in ("store-fetch", "store-switch", "store-update.sh", "release-url", "release.pem"):
         sources[name] = "/opt/entry-store/" + name
-    for name in ("lease.sh", "wifi.sh", "store-ca.pem", "store-network.sh", "store-online"):
+    for name in ("lease.sh", "wifi.sh", "access.sh", "store-ca.pem", "store-network.sh", "store-online"):
         sources["wifi/" + name] = "/opt/mini-extensions/" + name
 
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:

@@ -38,7 +38,11 @@ for plugin,ver,dir in [(args.plugin,'0.2.1','good'),(bad,'0.2.2','bad')]:
 disk=out/'guest.ext4'
 subprocess.run(['cp','-c',args.baseline_image,disk],check=True)
 setup=(emu/'android_auto/hmi.cmds').read_text().split('#screenshot')[0]
-wifi=(work/'hu_store/wifi-test.cmds').read_text().split('ip route show table')[0]
+wifi=(work/'hu_store/wifi-test.cmds').read_text().split('ip route show proto')[0]
+# This test specifically boots a historical installer with its original routing hook.
+wifi=wifi.replace('test "$(cat /run/mini-extensions/store-gateway)" = 192.0.2.1',
+                  'ip route get 198.51.100.10 from "$(cat /run/mini-extensions/lease)" | grep -q minihome')
+wifi="\n".join(line for line in wifi.split("\n") if not line.startswith("iptables -A OUTPUT"))
 clock=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
 cmd=f"date -u -s '{clock}'\n"+'''root=/opt/entry-store; state=/var/local/data/entry-store/updater; runner=$root/store-update.sh
 mv -f /opt/hmi/bin/store-original/HmiMain3D /opt/hmi/bin/HmiMain3D

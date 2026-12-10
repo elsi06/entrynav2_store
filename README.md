@@ -5,6 +5,8 @@
 
 EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the beta](https://github.com/elsi06/entrynav2_store/releases/tag/v0.1.0-beta.1)
 
+From Store 0.2.2, connecting to home Wi-Fi enables GitHub access by default for the Store catalog, app installations, and Store and app updates. Change or disable it in **Apps → Heim-WLAN → Internetzugriff**. [Home Wi-Fi networking](#home-wi-fi-networking)
+
 ## First installation on a parked EntryEvo
 
 Build a fresh image as described below, then package the Store for the matching firmware build. The package contains the ARM plugin, publisher key and Wi-Fi helpers. The vehicle supplies its own HMI, firmware and WLAN binaries.
@@ -59,6 +61,8 @@ Open **Apps → Store settings → Check for updates** to see the installed vers
 
 Select **Update store** to download the release into the second installation slot. You can keep using the current menu during the download. Once the Store reports that the update is ready, the next regular HMI start tries the new slot.
 
+In builds with the restart action, **Update store** changes to **Restart iDrive** once an update is staged. Choose **Later** to wait for the next normal start. To apply the update immediately while parked, confirm **Vehicle parked – restart now**. The whole head unit restarts and display and audio briefly turn off.
+
 The startup helper confirms the update after the HMI loads the plugin library from the candidate slot and reports successful integration. If the HMI exits during the trial or confirmation takes more than about 150 seconds, the helper switches back to the previous slot and restarts the HMI. An interrupted trial also reverts at the next boot. Each slot contains the Store plugin, menu, translations, and images. The startup helper, saved network profiles, and installed apps live outside those slots. The signed plugin also carries the Wi-Fi worker used by its menu.
 
 ### Publish a Store release
@@ -95,7 +99,13 @@ The test image trusts a temporary lab key. The iDrive test uses locally supplied
 
 The build uses the helper and native menu from `tools/mini_extensions`. The head unit creates a station named `minihome`. After a successful connection, it stores the derived WPA credential privately under `/var/local/data/mini-extensions`. Disconnecting preserves the profile for future use.
 
-The Store DHCP hook reads the gateway and DNS servers from the lease. A source-specific IPv4 rule uses table 32182 at priority 22182. The connectivity check binds DNS and HTTPS to the Wi-Fi connection and validates the certificate for `api.github.com`. Disconnecting clears the Store's routing rule and routes. Other applications continue using their usual routes. Certificate checks require a valid system clock. By default the builder takes the public CA bundle from `/etc/ssl/cert.pem`. Use `--ca-bundle` to supply another PEM bundle.
+**GitHub access is enabled by default** for new installations and existing Wi-Fi profiles. This mode allows the connectivity check, signed catalog downloads, app installations, and app and Store updates. Catalog refresh requires a signed catalog on the configured `store-catalog` branch. The Store uses the DNS servers supplied by the home router and opens outbound HTTPS to the GitHub addresses needed for each operation, including GitHub release assets. Store and app signature verification remains active.
+
+In **Media/Radio → Apps → Heim-WLAN → Internetzugriff**, the selected checkbox shows the current mode. **Nur GitHub (Store und Apps)** is the default. Select **Freier Internetzugriff** to allow general outbound IPv4 traffic through the home Wi-Fi. Clear the selected checkbox to turn Store internet access off. This setting applies to all saved home networks and survives disconnects and head unit restarts. Network permissions take effect while home Wi-Fi is connected. The Store uses the DHCP-provided DNS servers directly. The system-wide resolver configuration stays with the vehicle. The full-access option does not open inbound connections or enable forwarding.
+
+To enter a Wi-Fi key, select **Passwort eingeben**, use the native MINI text input, and confirm with **OK**. **Passwort anzeigen** displays the newly entered password for review before connecting. For a saved network, select **Verbinden** to reuse the stored credential.
+
+Certificate checks require a valid system clock. By default the builder takes the public CA bundle from `/etc/ssl/cert.pem`. Use `--ca-bundle` to supply another PEM bundle.
 
 The Wi-Fi test sets up two simulated radios, a WPA2 access point, DHCP, and a local HTTPS endpoint. It exercises certificate rejection and acceptance, disconnection, and reconnection. Use `--menu` to drive the native interface and `--github` to enable outbound QEMU networking for an additional public GitHub request. The prepared Wi-Fi modules and station packages come from the adjacent emulator checkout. Interactive network discovery requires an access point visible to the emulated radio.
 

@@ -1,11 +1,13 @@
 set +H
-for m in libarc4 ccm cmac cfg80211 mac80211 mac80211_hwsim; do $BB insmod /export/$m.ko || break; done
+for m in x_tables ip_tables iptable_filter xt_tcpudp libarc4 ccm cmac cfg80211 mac80211 mac80211_hwsim; do $BB insmod /export/$m.ko || break; done
 iw dev | grep -q wlan1
+iptables -A OUTPUT -o minihome -p udp --sport 68 --dport 67 -j ACCEPT && iptables -A OUTPUT -o minihome -j DROP
 ip netns add storetest
 ip netns exec storetest sleep 500 >/tmp/store-sleep 2>&1 &
 nspid=$!; iw phy phy1 set netns "$nspid"
 ip netns exec storetest ip link set lo up
 ip netns exec storetest ip addr add 198.51.100.10/32 dev lo
+ip netns exec storetest ip addr add 198.51.100.11/32 dev lo
 ip netns exec storetest /usr/sbin/hostapd -d /export/ap.conf >/export/ap.log 2>&1 </dev/null &
 #sleep 1
 ip netns exec storetest ip addr add 192.0.2.1/24 dev wlan1
@@ -16,11 +18,11 @@ ip netns exec storetest openssl s_server -accept 443 -cert /export/lab.crt -key 
 ip route show default >/tmp/store-default-before
 w=/opt/mini-extensions/wifi.sh; for i in $($BB seq 1 10); do "$w" scan && grep -q StoreLab /run/mini-extensions/scan && break; $BB sleep 1; done; cat /run/mini-extensions/scan && grep -q StoreLab /run/mini-extensions/scan
 "$w" connect 53746f72654c6162 </export/psk || { cat /run/mini-extensions/message; false; }
-test -s /run/mini-extensions/lease && ip route get 198.51.100.10 from "$(cat /run/mini-extensions/lease)" | grep -q 'via 192.0.2.1 dev minihome'
+test -s /run/mini-extensions/lease && test "$(cat /run/mini-extensions/store-gateway)" = 192.0.2.1
 test "$(cat /run/mini-extensions/store-dns)" = 198.51.100.10
 if "$w" internet; then false; else grep -q "nicht erreichbar" /run/mini-extensions/message; fi
 mount --bind /export/lab.crt /opt/mini-extensions/store-ca.pem
-ip route show table 32182 && ip rule show
+ip route show proto 242
 "$w" internet && grep -q 'Heim-WLAN erreichbar' /run/mini-extensions/message
 "$w" off && test ! -e /sys/class/net/minihome && test ! -e /run/mini-extensions/store-source
 "$w" connect 53746f72654c6162 </dev/null && test -s /run/mini-extensions/lease
@@ -32,4 +34,13 @@ rm -f "$run/paused"; "$w" restore && test ! -e /sys/class/net/minihome && test -
 "$w" off && "$w" restore && test ! -e /sys/class/net/minihome
 rm -f "$run/paused"; "$w" auto-off "$hex" && "$w" restore && test ! -e /sys/class/net/minihome && test -s "$prefs/$hex"
 "$w" connect "$hex" </dev/null && "$w" auto-on "$hex" && "$w" forget "$hex" && test ! -e "$prefs/$hex" && test ! -e "$prefs/auto/$hex" && test ! -e /sys/class/net/minihome
-"$w" connect "$hex" </export/psk && "$w" off
+"$w" connect "$hex" </export/psk
+test -z "$(ip route show proto 242)" && ! iptables -S OUTPUT | grep -q ENTRY_STORE_WIFI
+curl_other() { /usr/bin/curl -q --silent --fail --max-time 4 --interface minihome --noproxy '*' --cacert /export/lab.crt --resolve example.org:443:198.51.100.11 --output /dev/null https://example.org/zen; }
+if curl_other; then false; else true; fi
+"$w" set-access off && ! "$w" internet
+"$w" set-access full && ip route show default | grep -q 'dev minihome' && "$w" internet && curl_other
+"$w" off && test -z "$(ip route show proto 242)" && ! iptables -S OUTPUT | grep -q ENTRY_STORE_WIFI
+"$w" connect 53746f72654c6162 </dev/null && ip route show default | grep -q 'dev minihome' && "$w" internet && curl_other
+"$w" set-access github && test -z "$(ip route show proto 242)" && "$w" internet
+"$w" off

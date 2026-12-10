@@ -10,13 +10,14 @@
 #include <resolv.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 
 
 
-static int resolve(const char *host, const char *source, const char *server, char *address) {
+static int resolve(const char *host, const char *source, const char *server, char *address, int list) {
     struct sockaddr_in local = {.sin_family = AF_INET};
     struct sockaddr_in remote = {.sin_family = AF_INET, .sin_port = htons(53)};
     if (inet_pton(AF_INET, source, &local.sin_addr) != 1 ||
@@ -42,14 +43,39 @@ static int resolve(const char *host, const char *source, const char *server, cha
         !ns_msg_getflag(msg, ns_f_qr) || ns_msg_getflag(msg, ns_f_rcode) ||
         ns_msg_getflag(msg, ns_f_tc) || res_queriesmatch(query, query + n, answer, answer + size) != 1)
         return 0;
+    // Follow the question's CNAME chain before selecting address records.
+    char owner[NS_MAXDNAME];
+    if (strlen(host) >= sizeof(owner)) return 0;
+    strcpy(owner, host);
+    for (unsigned depth = 0; depth < 16; ++depth) {
+        int followed = 0;
+        for (int i = 0; i < ns_msg_count(msg, ns_s_an); ++i) {
+            ns_rr rr;
+            if (ns_parserr(&msg, ns_s_an, i, &rr)) return 0;
+            if (ns_rr_type(rr) == ns_t_cname && ns_rr_class(rr) == ns_c_in &&
+                !strcasecmp(ns_rr_name(rr), owner)) {
+                if (ns_name_uncompress(answer, answer + size, ns_rr_rdata(rr),
+                                       owner, sizeof(owner)) < 0) return 0;
+                followed = 1;
+                break;
+            }
+        }
+        if (!followed) break;
+        if (depth == 15) return 0;
+    }
+    int found = 0;
     for (int i = 0; i < ns_msg_count(msg, ns_s_an); ++i) {
         ns_rr rr;
         if (ns_parserr(&msg, ns_s_an, i, &rr))
             return 0;
-        if (ns_rr_type(rr) == ns_t_a && ns_rr_class(rr) == ns_c_in && ns_rr_rdlen(rr) == 4)
-            return inet_ntop(AF_INET, ns_rr_rdata(rr), address, INET_ADDRSTRLEN) != NULL;
+        if (!strcasecmp(ns_rr_name(rr), owner) && ns_rr_type(rr) == ns_t_a && ns_rr_class(rr) == ns_c_in && ns_rr_rdlen(rr) == 4 &&
+            inet_ntop(AF_INET, ns_rr_rdata(rr), address, INET_ADDRSTRLEN)) {
+            if (!list) return 1;
+            puts(address);
+            found = 1;
+        }
     }
-    return 0;
+    return found;
 }
 
 static int mapping_for(const char *host, char *source, char *mapping, size_t capacity) {
@@ -63,13 +89,13 @@ static int mapping_for(const char *host, char *source, char *mapping, size_t cap
     if (!file) return 0;
     ok = 0;
     for (int i = 0; i < 3 && fscanf(file, "%15s", server) == 1; ++i) {
-        if (resolve(host, source, server, address)) {
+        if (resolve(host, source, server, address, !mapping)) {
             ok = 1;
             break;
         }
     }
     fclose(file);
-    if (ok) snprintf(mapping, capacity, "%s:443:%s", host, address);
+    if (ok && mapping) snprintf(mapping, capacity, "%s:443:%s", host, address);
     return ok;
 }
 
@@ -102,11 +128,11 @@ static int github_host(const char *host) {
 }
 
 // Resolve every redirect through the home WLAN, including GitHub's release asset host.
-static int fetch_https(char *url, size_t capacity, const char *output, int github_only) {
+static int fetch_https(char *url, size_t capacity, const char *output, const char *hop) {
     for (int redirect = 0; redirect < 8; ++redirect) {
         char host[254], source[INET_ADDRSTRLEN], mapping[300], reply[8192];
-        if (!https_host(url, host, sizeof(host)) || (github_only && !github_host(host)) ||
-            !mapping_for(host, source, mapping, sizeof(mapping))) return 0;
+        if (!https_host(url, host, sizeof(host)) || (hop && !github_host(host)) ||
+            (!hop && !mapping_for(host, source, mapping, sizeof(mapping)))) return 0;
         int channel[2];
         if (pipe(channel)) return 0;
         pid_t child = fork();
@@ -115,6 +141,10 @@ static int fetch_https(char *url, size_t capacity, const char *output, int githu
             if (setrlimit(RLIMIT_FSIZE, &limit) || dup2(channel[1], STDOUT_FILENO) < 0) _exit(1);
             close(channel[0]);
             close(channel[1]);
+            if (hop) {
+                execl(hop, hop, "hop", host, url, output, (char *)0);
+                _exit(1);
+            }
             execl("/usr/bin/curl", "curl", "-q", "--user-agent", "EntryNav2-Store",
                   "--interface", source, "--noproxy", "*", "--resolve", mapping,
                   "--cacert", "/opt/mini-extensions/store-ca.pem", "--silent", "--fail", "--max-time", "45",
@@ -145,11 +175,23 @@ static int fetch_https(char *url, size_t capacity, const char *output, int githu
 int main(int argc, char **argv) {
     const char *program = strrchr(argv[0], '/');
     const char *name = program ? program + 1 : argv[0];
+    if (argc == 3 && !strcmp(argv[1], "--addresses")) {
+        if (!github_host(argv[2])) return 1;
+        char source[INET_ADDRSTRLEN];
+        return !mapping_for(argv[2], source, NULL, 0);
+    }
     if (!strcmp(name, "aa-fetch")) {
+        char hop[512];
+        ssize_t used = readlink("/proc/self/exe", hop, sizeof(hop));
+        if (used <= 0 || (size_t)used >= sizeof(hop)) return 1;
+        hop[used] = 0;
+        char *base = strrchr(hop, '/');
+        if (!base || (size_t)(base - hop) + sizeof("/access.sh") > sizeof(hop)) return 1;
+        strcpy(base, "/access.sh");
         char url[8192];
         if (argc != 3 || strlen(argv[1]) >= sizeof(url)) return 1;
         strcpy(url, argv[1]);
-        if (fetch_https(url, sizeof(url), argv[2], 1)) return 0;
+        if (fetch_https(url, sizeof(url), argv[2], hop)) return 0;
         unlink(argv[2]);
         return 1;
     }

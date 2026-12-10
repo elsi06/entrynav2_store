@@ -79,8 +79,15 @@ case "${1:-}" in
         cli scan_results > "$run/scan.new"
         mv "$run/scan.new" "$run/scan"
         message 'Suche abgeschlossen';;
+    set-access)
+        if "$helpers/access.sh" set-access "$2"; then
+            message 'Internetzugriff gespeichert'
+        else
+            message 'Internetzugriff konnte nicht gesetzt werden'
+            exit 1
+        fi;;
     internet)
-        if /opt/mini-extensions/store-online; then
+        if "$helpers/access.sh" internet; then
             message 'GitHub über Heim-WLAN erreichbar'
         else
             message 'GitHub über Heim-WLAN nicht erreichbar'

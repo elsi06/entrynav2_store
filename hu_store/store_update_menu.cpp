@@ -8,12 +8,13 @@
 #include <unistd.h>
 
 extern char **environ;
+const char *appToolDirectory();
 
 namespace {
 bmw::PluginApp *instance;
 evo::app::AppRunnable poll;
 pid_t worker;
-bool staging, openAfterCheck;
+bool staging, openAfterCheck, restarting, restartQueued, confirmingRestart;
 void openNotes();
 int lastMessage = 938;
 
@@ -33,7 +34,30 @@ void showVersion(unsigned id, const char *prefix, const char *path) {
     if (id == 943) fprintf(stderr, "EntryStore settings version=%s\n", version);
 }
 
+bool updateReady() {
+    const char *root = "/opt/entry-store";
+    char slot[128] = {};
+    if (readlink("/opt/entry-store/current", slot, sizeof(slot)-1) < 0) return false;
+    if (!strcmp(slot, "/var/local/data/entry-store/updater/current")) {
+        root = "/var/local/data/entry-store/updater";
+        memset(slot, 0, sizeof(slot));
+        if (readlink("/var/local/data/entry-store/updater/current", slot, sizeof(slot)-1) < 0) return false;
+    }
+    char path[128], pair[8] = {};
+    snprintf(path, sizeof(path), "%s/trial", root);
+    if (access(path, F_OK) == 0) return false;
+    snprintf(path, sizeof(path), "%s/pending", root);
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    bool ok = fgets(pair, sizeof(pair), f) && fgetc(f) == EOF &&
+              ((!strcmp(slot, "slots/A") && !strcmp(pair, "A B\n")) ||
+               (!strcmp(slot, "slots/B") && !strcmp(pair, "B A\n")));
+    fclose(f);
+    return ok;
+}
+
 void redraw() {
+    instance->updateModel(941, bmw::TextID(updateReady() ? 3740 : 931));
     showVersion(943, "Store ", "/opt/entry-store/current/VERSION");
     showVersion(944, "Release ", "/run/entry-store-available");
     instance->updateModel(945, bmw::TextID(lastMessage));
@@ -48,6 +72,13 @@ void finished(void *) {
     }
     int code = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     worker = 0;
+    if (restarting) {
+        restarting = false;
+        restartQueued = code == 0;
+        lastMessage = restartQueued ? 3744 : 3745;
+        redraw();
+        return;
+    }
     lastMessage = code == 0 ? (staging ? 934 : 937) : code == 2 ? 935 : 936;
     fprintf(stderr, "EntryStore %s result=%d\n", staging ? "update" : "check", code);
     redraw();
@@ -67,7 +98,8 @@ void openNotes() {
 }
 
 template <int action> bool handle(void *, const bmw::Parcel &) {
-    if (action == 950) {
+    if (action == 950 || action == 3746) {
+        confirmingRestart = false;
         instance->triggerEvent(6950);
         redraw();
         return true;
@@ -76,10 +108,39 @@ template <int action> bool handle(void *, const bmw::Parcel &) {
         openNotes();
         return true;
     }
-    if (worker) return true;
+    if (worker || restartQueued) return true;
+    if (action == 951 && updateReady()) {
+        confirmingRestart = true;
+        instance->triggerEvent(3754);
+        instance->triggerEvent(3755);
+        return true;
+    }
+    if (action == 3747) {
+        const bool confirmed = confirmingRestart && updateReady();
+        confirmingRestart = false;
+        instance->triggerEvent(6950);
+        if (confirmed) {
+            char path[] = "/bin/systemctl", option[] = "--no-block", reboot[] = "reboot";
+            char *args[] = {path, option, reboot, nullptr};
+            pid_t pid;
+            if (posix_spawn(&pid, path, nullptr, nullptr, args, environ)) {
+                lastMessage = 3745;
+            } else {
+                worker = pid;
+                restarting = true;
+                lastMessage = 3744;
+                evo::app::postRunnable(instance, poll, 400);
+            }
+        }
+        redraw();
+        return true;
+    }
     staging = action == 951;
     openAfterCheck = action == 953;
-    const char *path = "/opt/entry-store/store-update.sh";
+    const char *directory = appToolDirectory();
+    if (!directory) { lastMessage = 936; redraw(); return true; }
+    char path[256];
+    snprintf(path, sizeof(path), "%s/access.sh", directory);
     char *args[] = {const_cast<char *>(path), const_cast<char *>(staging ? "stage" : "check"), nullptr};
     pid_t pid;
     if (posix_spawn(&pid, path, nullptr, nullptr, args, environ)) {
@@ -103,6 +164,8 @@ void registerStoreUpdate(bmw::PluginApp *app) {
     evo::app::addAction(app, 951, handle<951>);
     evo::app::addAction(app, 952, handle<952>);
     evo::app::addAction(app, 953, handle<953>);
+    evo::app::addAction(app, 3746, handle<3746>);
+    evo::app::addAction(app, 3747, handle<3747>);
 }
 
 // Called only when the driver opens Apps, after the OEM integrated the plugin.

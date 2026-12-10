@@ -37,6 +37,7 @@ Network networks[64], selected;
 size_t count, page;
 char password[64];
 size_t length;
+bool visiblePassword, editedPassword;
 pid_t child;
 AppRunnable refresh;
 bool scanning, active;
@@ -280,6 +281,13 @@ void listProfiles() {
         model(542 + i, savedRows[i].hex[0] ? savedRows[i].name : "–");
 }
 
+void showAccess() {
+    char mode[16] = "github";
+    line("/var/local/data/mini-extensions/access-mode", mode, sizeof(mode));
+    instance->updateModel(555, !strcmp(mode,"github"));
+    instance->updateModel(557, !strcmp(mode,"full"));
+}
+
 void pollWorker(void *) {
     if (!active)
         return;
@@ -289,6 +297,9 @@ void pollWorker(void *) {
     }
     if (scanning)
         list();
+#ifdef STORE_EMBEDDED_WIFI
+    showAccess();
+#endif
     if (editingProfile)
         showProfile();
     if (deletingProfile) {
@@ -296,6 +307,34 @@ void pollWorker(void *) {
         listProfiles();
     }
     status();
+}
+
+void showPassword() {
+    model(45, visiblePassword ? "Passwort verbergen" : "Passwort anzeigen");
+    if (visiblePassword && length)
+        model(46, password);
+    else if (length) {
+        char masked[64] = {};
+        memset(masked, '*', length);
+        model(46, masked);
+    } else
+        model(46, "");
+}
+
+void forgetPassword() {
+    clearPassword();
+    editedPassword = false;
+    visiblePassword = false;
+    model(44, "");
+    showPassword();
+}
+
+bool networkFocus(void *, const bmw::Parcel &value) {
+    if (!parcelBool(value)) {
+        visiblePassword = false;
+        showPassword();
+    }
+    return true;
 }
 
 void connect(bool saved) {
@@ -307,32 +346,71 @@ void connect(bool saved) {
         if (length < 8 || !PKCS5_PBKDF2_HMAC_SHA1(
                               password, length, reinterpret_cast<const unsigned char *>(selected.ssid),
                               selected.size, 4096, 32, derived)) {
-            model(44, "8 bis 63 Zeichen erforderlich");
+            status("WLAN-Passwort: 8 bis 63 Bytes erforderlich");
             return;
         }
         for (size_t i = 0; i < 32; ++i)
             snprintf(key + i * 2, 3, "%02x", derived[i]);
     }
     bool ok = launch("connect", hex, key);
-    clearPassword();
+    if (ok) {
+        forgetPassword();
+        instance->triggerEvent(6011);
+    }
     volatile char *k = key;
     for (size_t i = 0; i < sizeof(key); ++i)
         k[i] = 0;
     volatile unsigned char *d = derived;
     for (size_t i = 0; i < sizeof(derived); ++i)
         d[i] = 0;
-    instance->triggerEvent(6011);
     status(ok ? "Verbindung wird aufgebaut …" : "Vorgang läuft oder Start fehlgeschlagen");
 }
 
-void passwordStatus() {
-    char text[64];
-    snprintf(text, sizeof(text), "Schlüssel: %u Zeichen", static_cast<unsigned>(length));
-    model(44, text);
+// The result action carries the complete UTF-16 string when the driver selects OK.
+bool acceptPassword(void *, const bmw::Parcel &value) {
+    const unsigned short empty[] = {0};
+    bmw::BasicString<unsigned short> input(empty);
+    value.readWString(input);
+    editedPassword = true;
+    clearPassword();
+    const unsigned short *p = input.raw();
+    while (p && *p) {
+        unsigned c = *p++;
+        if (c >= 0xd800 && c <= 0xdbff && *p >= 0xdc00 && *p <= 0xdfff)
+            c = 0x10000 + ((c - 0xd800) << 10) + (*p++ - 0xdc00);
+        const size_t bytes = c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+        if (c < 32 || c == 127 || (c >= 0xd800 && c <= 0xdfff) || length + bytes > 63) {
+            clearPassword();
+            break;
+        }
+        if (bytes == 1)
+            password[length++] = static_cast<char>(c);
+        else {
+            password[length++] = static_cast<char>((bytes == 2 ? 0xc0 : bytes == 3 ? 0xe0 : 0xf0) |
+                                                   (c >> ((bytes - 1) * 6)));
+            for (size_t shift = bytes - 1; shift; --shift)
+                password[length++] = static_cast<char>(0x80 | ((c >> ((shift - 1) * 6)) & 63));
+        }
+    }
+    visiblePassword = false;
+    showPassword();
+    status(length >= 8 ? "Passwort übernommen" : "WLAN-Passwort: 8 bis 63 Bytes erforderlich");
+    instance->triggerEvent(6013);
+    return true;
 }
 
 void dispatch(int id) {
-    if (id == 300 || id == 307) {
+    if (id == 313) {
+        showAccess();
+        status();
+        instance->triggerEvent(6073);
+    } else if (id == 314 || id == 315) {
+        char mode[16] = "github";
+        line("/var/local/data/mini-extensions/access-mode", mode, sizeof(mode));
+        const char *choice = id == 314 ? "github" : "full";
+        status(launch("set-access", !strcmp(mode,choice) ? "off" : choice) ? "Bitte warten …" : "Vorgang läuft");
+        showAccess();
+    } else if (id == 300 || id == 307) {
         editingProfile = false;
         savedPage = id == 300 ? 0 : savedPage + 6;
         if (id == 300)
@@ -361,10 +439,10 @@ void dispatch(int id) {
 #ifdef STORE_EMBEDDED_WIFI
         confirmStoreTrial();
 #endif
-        clearPassword();
+        forgetPassword();
         instance->triggerEvent(6010);
     } else if (id == 20) {
-        clearPassword();
+        forgetPassword();
         instance->triggerEvent(6011);
         status();
     } else if (id == 21) {
@@ -385,24 +463,21 @@ void dispatch(int id) {
         list();
     } else if (id >= 30 && id < 36 && page + id - 30 < count) {
         selected = networks[page + id - 30];
-        clearPassword();
+        forgetPassword();
         model(43, selected.ssid);
         instance->triggerEvent(6013);
-    } else if (id == 24 || id == 26)
-        connect(id == 24);
-    else if (id == 25 || id == 64) {
+    } else if (id == 24)
+        connect(!editedPassword);
+    else if (id == 25) {
+        visiblePassword = false;
+        showPassword();
+        model(44, password);
         instance->triggerEvent(6014);
-        passwordStatus();
-    } else if (id >= 60 && id <= 63) {
-        instance->triggerEvent(6015 + id - 60);
-        passwordStatus();
-    } else if (id == 65) {
-        if (length)
-            password[--length] = 0;
-        passwordStatus();
-    } else if (id >= 132 && id <= 226 && length < 63) {
-        password[length++] = id - 100;
-        passwordStatus();
+    } else if (id == 28) {
+        visiblePassword = !visiblePassword && length;
+        showPassword();
+        if (!length)
+            status("Zuerst Passwort eingeben");
     }
 }
 
@@ -413,6 +488,9 @@ template <int id> bool action(void *, const bmw::Parcel &) {
 bool init(bmw::PluginApp *app) {
     active = true;
     makeRunnable(refresh, pollWorker);
+    addAction(app, 7026, acceptPassword);
+    addAction(app, 7027, action<27>);
+    addStateHandler(app, 13, 1, networkFocus);
 #include "actions.inc"
     bool ok = app->onInit();
     if (ok && access("/var/local/data/mini-extensions/auto", F_OK) == 0)

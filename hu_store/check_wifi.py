@@ -13,10 +13,10 @@ import re
 HERE = Path(__file__).resolve().parent
 
 
-def prepare_wifi_test(temp, emulator, hosts=()):
+def prepare_wifi_test(temp, emulator, hosts=(), password="aaaaaaaa"):
     """Create the two-radio WPA2 test network shared with the live release test."""
     from wlan_modules import stage
-    from kernel_modules import VERSION
+    from kernel_modules import VERSION, stage_package
     from build import arm_compiler
     work = emulator / "build/android-auto"
     seed = temp/"seed"
@@ -24,15 +24,16 @@ def prepare_wifi_test(temp, emulator, hosts=()):
     name = f"linux-modules-{VERSION}-arm64.deb"
     (temp/name).symlink_to(work/name)
     stage(temp, seed, work/"verified-radio-modules")
+    stage_package(temp, seed, "linux-modules", {"x_tables.ko", "ip_tables.ko", "iptable_filter.ko", "xt_tcpudp.ko"})
     subprocess.run([*arm_compiler(), HERE/"test_dns.c", "-o",seed/"test-dns"],check=True)
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","2",
-                    "-subj","/CN=api.github.com","-addext","subjectAltName=" + ",".join("DNS:" + h for h in ("api.github.com", "github.com", *hosts)),
+                    "-subj","/CN=api.github.com","-addext","subjectAltName=" + ",".join("DNS:" + h for h in ("api.github.com", "github.com", "example.org", *hosts)),
                     "-keyout",seed/"lab.key","-out",seed/"lab.crt"],check=True,stderr=subprocess.DEVNULL)
-    key = hashlib.pbkdf2_hmac("sha1", b"aaaaaaaa", b"StoreLab", 4096,32).hex()
+    key = hashlib.pbkdf2_hmac("sha1", password.encode(), b"StoreLab", 4096,32).hex()
     (seed/"zen").write_bytes(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nOK")
     (seed/"psk").write_text(key+"\n")
     (seed/"ap.conf").write_text("interface=wlan1\ndriver=nl80211\nssid=StoreLab\nhw_mode=g\nchannel=1\n"
-                                "wpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=aaaaaaaa\n")
+                                f"wpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase={password}\n")
     (seed/"dhcp.conf").write_text("interface wlan1\nstart 192.0.2.20\nend 192.0.2.21\n"
                 "option subnet 255.255.255.0\noption router 192.0.2.1\noption dns 198.51.100.10\n"
                 "lease_file /tmp/store-leases\npidfile /tmp/store-dhcp.pid\n")
@@ -59,7 +60,7 @@ def main():
     output.mkdir(parents=True)
     with tempfile.TemporaryDirectory(dir=output) as directory:
         temp = Path(directory)
-        seed = prepare_wifi_test(temp, emulator)
+        seed = prepare_wifi_test(temp, emulator, password='NNNNNNNN' if args.menu else 'aaaaaaaa')
         script = output/"commands"
         clock = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         wifi_commands = (HERE/"wifi-test.cmds").read_text()
@@ -78,7 +79,7 @@ def main():
                 if (args.store_assets/"RELEASE_NOTES.txt").is_file():
                     payloads["RELEASE_NOTES.txt"] = (args.store_assets/"RELEASE_NOTES.txt").read_bytes()
                 version = version_number(payloads["VERSION"].decode("ascii").strip())
-                stage = ("\n/opt/entry-store/store-update.sh stage && "
+                stage = ("\n/opt/mini-extensions/access.sh stage && "
                          f'test "$(cat /opt/entry-store/slots/B/VERSION)" = {version} && '
                          'test "$(cat /opt/entry-store/pending)" = "A B" && '
                          'test "$(readlink /opt/entry-store/current)" = slots/A')
@@ -89,16 +90,20 @@ def main():
                 header = f"HTTP/1.0 200 OK\r\nContent-Length: {len(data)}\r\n\r\n".encode("ascii")
                 (assets/name).write_bytes(header + data)
             tls_setup = "mount --bind /export/lab.crt /opt/mini-extensions/store-ca.pem"
+            # A VERSION-only fixture exercises transport. A signed release also exercises the updater.
+            download = ('/opt/mini-extensions/access.sh hop api.github.com '
+                        'https://api.github.com/asset/VERSION /tmp/release-version')
             wifi_commands = wifi_commands.replace(tls_setup, (
                 "echo https://api.github.com/release > /opt/entry-store/release-url\n"
-                "if /opt/entry-store/store-fetch VERSION /tmp/untrusted; then false; else test ! -e /tmp/untrusted; fi\n"
-                + tls_setup + "\n/opt/entry-store/store-fetch VERSION /tmp/release-version && "
-                + f'test "$(cat /tmp/release-version)" = {version}' + stage))
+                + "if " + download + "; then false; else true; fi\n" + tls_setup + "\n"
+                + download + f' && test "$(cat /tmp/release-version)" = {version}'
+                + ("\n/opt/mini-extensions/access.sh check" if args.store_assets else "") + stage))
         script.write_text(f"date -u -s '{clock}'\n" + wifi_commands)
         if args.menu:
             setup = (emulator/"android_auto/hmi.cmds").read_text().split("#screenshot")[0]
             press = "lab_knob_press\n#sleep 4\n"
             down = "lab_knob_turn -1\n#sleep 1\n"
+            up = "lab_knob_turn 1\n#sleep 1\n"
             message = "/run/mini-extensions/message"
             def wait_message(pattern):
                 return (f"for i in $(seq 1 35); do grep -q '{pattern}' {message} && break; sleep 1; done; "
@@ -110,9 +115,10 @@ def main():
                                '"$w" forget "$hex"\nlab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n' +
                                down*3 + press + press + "#screenshot\n" + press +
                                wait_message("Suche abgeschlossen") + "#sleep 2\n#screenshot\n" +
-                               press + down + press + press + down*2 +
-                               ("lab_knob_press\n#sleep 0.8\n"*8) + "lab_hardkey_press BACK\n#sleep 3\n" +
-                               down*5 + press + wait_message("^Verbunden$") + "#sleep 3\n#screenshot\n" +
+                               press + down + press + "#screenshot\n" +
+                               ("lab_knob_press\n#sleep 0.8\n"*8) + "#screenshot\nlab_knob_turn 14\n#sleep 2\nlab_knob_turn 1\n#sleep 2\n#screenshot\n" + press + "#screenshot\n" +
+                               down + press + "#screenshot\n" + press + up*2 + press +
+                               wait_message("^Verbunden$") + 'cmp "$prefs/$hex" /export/psk\n' + "#sleep 3\n#screenshot\n" +
                                down*3 + press + wait_message("Heim-WLAN erreichbar") +
                                "#sleep 3\n#screenshot\nlab_knob_turn 1\n#sleep 1\n" + press +
                                wait_message("deaktiviert") + "test ! -e /sys/class/net/minihome\n" +

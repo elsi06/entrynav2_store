@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import string
 import subprocess
 import sys
 import tarfile
@@ -15,10 +14,9 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 NAME = 'MiniExtensions'
-GROUPS = (string.ascii_lowercase, string.ascii_uppercase, string.digits, string.punctuation + ' ')
 
 
-def layout(package, generated):
+def layout(package, generated, *, store_access=False):
     root = ET.Element('pluginApps')
     # CCarSelectionSettingsActivityGenerated::build binds state 600 to layout 42073.
     # hmimycarselectionsettings.pba contains the unconditional list item/focus 3782.
@@ -75,6 +73,14 @@ def layout(package, generated):
     component(wifi,'button',103,'Status aktualisieren',22)
     component(wifi,'button',104,'Heim-WLAN deaktivieren',23)
     component(wifi,'button',540,'Gespeicherte WLANs',300)
+    if store_access:
+        component(wifi,'button',554,'Internetzugriff',313)
+        access = state(73,554,'Internetzugriff')
+        for model, label, title, action in [(555,556,'Nur GitHub (Store und Apps)',314),
+                                           (557,558,'Freier Internetzugriff',315)]:
+            label_model(label,title)
+            component(access,'checkbox',model,action=action).set('textModel',str(label))
+        component(access,'label',40)
     saved = state(70,540,'Gespeicherte WLANs')
     component(saved,'label',541)
     for i in range(6):
@@ -97,21 +103,19 @@ def layout(package, generated):
     component(nets,'button',106,'Weitere Netze',36)
     detail = state(13,107,'WLAN verbinden')
     component(detail,'label',43)
-    component(detail,'button',108,'Mit gespeichertem Schlüssel verbinden',24)
-    component(detail,'button',109,'Schlüssel eingeben',25)
-    pwd = state(14,109,'Schlüssel eingeben')
-    component(pwd,'label',44)
-    for i,title in enumerate(('Kleinbuchstaben','Großbuchstaben','Ziffern','Sonderzeichen')):
-        component(pwd,'button',110+i,title,60+i)
-        group = state(15+i,110+i,title)
-        component(group,'label',44)
-        component(group,'button',114,'Eingabe übernehmen',64)
-        component(group,'button',115,'Letztes Zeichen löschen',65)
-        for char in GROUPS[i]:
-            code = ord(char)
-            component(group,'button',400+code,'Leerzeichen' if char==' ' else char,100+code)
-    component(pwd,'button',115,'Letztes Zeichen löschen',65)
-    component(pwd,'button',116,'Verbinden',26)
+    component(detail,'button',108,'Verbinden',24)
+    component(detail,'button',109,'Passwort eingeben',25)
+    component(detail,'button',45,action=28)
+    component(detail,'label',46)
+    component(detail,'label',40)
+    sub(events, 'focusEvent', id='6014', target='14')
+    pwd = sub(states, 'inputHmiState', id='14', text='Passwort eingeben', textModel='109', inputType='8')
+    sub(models, 'raDataModel', id='44')
+    # EntryEvo input type 8 is the alphanumeric password speller (7 is PIN).
+    sub(sub(pwd, 'components'), 'input', id='2099', textModel='109', resultModel='44',
+        action='7027', resultAction='7026', inputType='8')
+    sub(actions, 'raAction', id='7026')
+    sub(actions, 'raAction', id='7027')
     ET.indent(root)
     ET.ElementTree(root).write(package / f'{NAME}.xml', encoding='utf-8', xml_declaration=True)
     with zipfile.ZipFile(package / f'{NAME}_ALL_Texts.zip','w') as db:
@@ -143,6 +147,9 @@ def build(emulator, out, *, extend_layout=None, extra_sources=()):
                 return tar.extractfile(f'EntryNav2-Android-Auto-{VERSION}/'+name).read()
             (t/'bmw_framework.cpp').write_bytes(content('hmiapp/bmw_framework.cpp'))
             header=content('hmiapp/bmw_framework.hpp')
+            header=header.replace(b'void readBool(bool& value) const;',
+                b'void readBool(bool& value) const;\n    void readWString(BasicString<unsigned short>& value) const;')
+            header=header.replace(b'class Parcel {', b'template <typename T> class BasicString;\nclass Parcel {')
             marker=b'void updateModel(unsigned modelId, bool value);'
             assert header.count(marker)==1
             (t/'bmw_framework.hpp').write_bytes(header.replace(marker, marker+b'\n    void updateModel(unsigned, const BasicString<unsigned short>&);'))
@@ -157,7 +164,7 @@ def build(emulator, out, *, extend_layout=None, extra_sources=()):
         )
         with zipfile.ZipFile(pkg/f'{NAME}_ALL_Images.zip','w') as images:
             images.writestr('55001.png', (HERE/'store-icon.png').read_bytes())
-        layout(pkg,t/'actions.inc')
+        layout(pkg,t/'actions.inc',store_access=extend_layout is not None)
         if extend_layout:
             extend_layout(pkg, t/'actions.inc')
         cc,*flags=arm_compiler()

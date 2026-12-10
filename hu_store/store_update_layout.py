@@ -22,14 +22,23 @@ def extend(package, actions):
         965: ("Weiterblättern", "Next page"),
         966: ("Zurückblättern", "Previous page"),
         967: ("Next page", "Next page"),
+        3740: ("iDrive neu starten", "Restart iDrive"),
+        3741: ("Bild und Ton sind kurz aus.", "Display and audio will pause."),
+        3742: ("Später", "Later"),
+        3743: ("Fahrzeug steht – jetzt neu starten", "Vehicle parked – restart now"),
+        3744: ("Neustart angefordert", "Restart requested"),
+        3745: ("Neustart fehlgeschlagen", "Restart failed"),
         968: ("Previous page", "Previous page"),
     }
     for model_id, text_id in ((940, 930), (941, 931), (942, 932), (945, 938), (946, 963), (974, 938), (977, 963), (975, 965), (976, 966)):
         model = ET.SubElement(app.find("models"), "textIdModel", id=str(model_id), textId=str(text_id))
         ET.SubElement(model, "synonyms")
+    for model_id in range(3740, 3744):
+        model = ET.SubElement(app.find("models"), "textIdModel", id=str(model_id), textId=str(model_id))
+        ET.SubElement(model, "synonyms")
     for model_id in (943, 944, 970, 971, 972, 973):
         ET.SubElement(app.find("models"), "raDataModel", id=str(model_id))
-    for action_id in (950, 951, 952, 953, 960, 961):
+    for action_id in (950, 951, 952, 953, 960, 961, 3746, 3747):
         ET.SubElement(app.find("actions"), "raAction", id=str(action_id))
     home = app.find('./hmiStates/hmiState[@id="10"]/components')
     ET.SubElement(home, "button", id="2940", model="940", action="950")
@@ -48,6 +57,14 @@ def extend(package, actions):
         ET.SubElement(body, "label", id=str(2000+model), model=str(model))
     ET.SubElement(body, "button", id="2975", model="975", action="960")
     ET.SubElement(body, "button", id="2976", model="976", action="961")
+    confirmation = ET.SubElement(app.find("hmiStates"), "hmiState", id="3750",
+                                 text="Restart iDrive", textModel="3740")
+    box = ET.SubElement(confirmation, "components")
+    ET.SubElement(box, "label", id="3751", model="3741")
+    ET.SubElement(box, "button", id="3752", model="3742", action="3746")
+    ET.SubElement(box, "button", id="3753", model="3743", action="3747")
+    ET.SubElement(app.find("events"), "focusEvent", id="3754", target="3750")
+    ET.SubElement(app.find("events"), "focusEvent", id="3755", target="3752")
     ids = [node.get("id") for node in app.iter() if "id" in node.attrib]
     if len(ids) != len(set(ids)):
         raise ValueError("Overlapping Store settings IDs")
