@@ -32,8 +32,7 @@ done
 [ ! -e "$conf" ] || cmp -s "$conf" hmi.conf || fail "Conflicting override"
 [ ! -L "$state" ] || fail "Unexpected updater link"
 if [ -e "$state" ]; then
-    [ -d "$state/slots" ] && [ ! -L "$state/slots" ] && [ "$(readlink "$state/current")" = slots/A ] &&
-        [ "$(readlink "$state/slots/A")" = "$root/slots/A" ] || fail "Unexpected updater data"
+    [ "$(readlink "$state/slots")" = "$root/slots" ] && [ "$(readlink "$state/current")" = slots/A ] || fail "Unexpected updater data"
 fi
 echo "Migration preflight OK"
 [ "$1" = install ] || exit 0
@@ -43,8 +42,7 @@ if [ "$(readlink "$root/current")" = "$state/current" ] && [ -f "$conf" ]; then
 fi
 if [ ! -d "$state" ]; then
     work=$(mktemp -d "${state%/*}/.updater.XXXXXX")
-    mkdir "$work/slots"
-    ln -s "$root/slots/A" "$work/slots/A"
+    ln -s "$root/slots" "$work/slots"
     ln -s slots/A "$work/current"
     mv "$work" "$state"
 fi

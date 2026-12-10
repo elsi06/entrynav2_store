@@ -8,7 +8,7 @@ real=/opt/hmi/bin/store-original/HmiMain3D
 state=$root
 vehicle=/var/local/data/entry-store/updater
 if [ "$(readlink "$state/current")" = "$vehicle/current" ]; then state=$vehicle; fi
-slots=$state/slots
+slots=$root/slots
 files="VERSION libMiniExtensions.so MiniExtensions.manifest MiniExtensions.xml MiniExtensions_ALL_Texts.zip MiniExtensions_ALL_Images.zip LICENSE.md NOTICE"
 
 log() { printf '%s\n' "$*" >>/run/entry-store-boot.log; }
@@ -127,6 +127,35 @@ validate_notes() {
       END{exit (bad || left || !content)}'
 }
 
+# Only a verified release reaches the executable Store directory. The download
+# and all pointers stay on the noexec data partition; the active slot stays live.
+install_vehicle_slot() (
+    [ "$(readlink "$state/slots")" = "$slots" ] && [ -d "$slots" ] && [ ! -L "$slots" ]
+    mode=$("$bb" awk '$2=="/" && $3=="ext4" {split($4,a,",");print a[1]}' /proc/mounts)
+    case "$mode" in ro|rw) ;; *) exit 1;; esac
+    incoming=$slots/.stage-$candidate
+    finish_write() {
+        code=$?
+        trap - EXIT HUP INT TERM
+        "$bb" rm -rf "$incoming" || code=1
+        "$bb" sync
+        if [ "$mode" = ro ]; then "$bb" mount -o remount,ro / || code=1; fi
+        exit "$code"
+    }
+    trap finish_write EXIT
+    trap 'exit 1' HUP INT TERM
+    if [ "$mode" = ro ]; then "$bb" mount -o remount,rw /; fi
+    "$bb" rm -rf "$incoming"
+    "$bb" mkdir -m 755 "$incoming"
+    for name in $files; do
+        "$bb" cp -p "$work/$name" "$incoming/$name"
+        "$bb" cmp -s "$work/$name" "$incoming/$name"
+    done
+    "$bb" sync
+    "$bb" rm -rf "$slots/$candidate"
+    "$bb" mv "$incoming" "$slots/$candidate"
+)
+
 update() {
     operation=$1
     umask 077
@@ -189,8 +218,12 @@ update() {
     "$bb" chmod 755 "$work" "$work/libMiniExtensions.so"
     "$bb" rm -f "$work/MANIFEST" "$work/MANIFEST.sig" "$work/RELEASE_NOTES.txt"
     # Only the inactive slot may be replaced; pending is the final commit.
-    "$bb" rm -rf "$slots/$candidate"
-    "$bb" mv "$work" "$slots/$candidate"
+    if [ "$state" = "$vehicle" ]; then
+        install_vehicle_slot
+    else
+        "$bb" rm -rf "$slots/$candidate"
+        "$bb" mv "$work" "$slots/$candidate"
+    fi
     "$bb" sync
     printf '%s %s\n' "$prior" "$candidate" > "$state/.pending-next"
     "$bb" mv "$state/.pending-next" "$state/pending"

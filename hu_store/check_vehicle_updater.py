@@ -45,7 +45,8 @@ mv -f /opt/hmi/bin/store-original/HmiMain3D /opt/hmi/bin/HmiMain3D
 mv /opt/mini-extensions /opt/fixture-wifi && mv "$root" /opt/fixture-store
 cp -a /export/entrynav2-store/payload "$root" && cp /export/entrynav2-store/SHA256SUMS "$root/.first-install-sums" && ln -s slots/A "$root/current" && ln -s "$root/wifi" /opt/mini-extensions
 cp -a /opt/fixture-wifi/peer /opt/fixture-wifi/emulator-bin "$root/wifi"
-mkdir /export/var-local && cp -a /var/local/. /export/var-local && mount --bind /export/var-local /var/local && mkdir -p /var/local/data/entry-store
+mkdir /export/var-local && cp -a /var/local/. /export/var-local && mount --bind /export/var-local /var/local && mount -o remount,bind,rw,nosuid,nodev,noexec /var/local && mkdir -p /var/local/data/entry-store
+awk '$2=="/var/local" && $4~/noexec/{found=1} END{exit !found}' /proc/mounts
 cmp /export/entrynav2-store/payload/slots/A/libMiniExtensions.so "$root/current/libMiniExtensions.so"
 mkdir -p /export/elsi06/entrynav2_store && ln -s /export/good /export/elsi06/entrynav2_store/beta-channel
 mount --bind /export/lab-signing.pub "$root/release.pem"
@@ -59,6 +60,7 @@ awk '$2=="/" && $3=="ext4" && $4~/^ro,/{ok=1} END{exit !ok}' /proc/mounts && cmp
 "$runner" check && test "$(cat /run/entry-store-available)" = 0.2.1
 "$runner" stage && test "$(cat "$state/pending")" = 'A B' && test "$(cat "$root/current/VERSION")" = 0.2.0
 "$runner" prepare-vehicle && test "$(cat "$state/trial")" = 'A B' && test "$(cat "$root/current/VERSION")" = 0.2.1
+awk '$2=="/" && $3=="ext4" && $4~/^ro,/{ok=1} END{exit !ok}' /proc/mounts
 '''+setup.replace('lab_start_hmi\n','lab_start_hmi\n#sleep 12\ntail -n 3 /run/hmi.log /run/vmostd.log /run/persistence.log\n')+'''
 lab_hardkey_press MEDIA
 #sleep 3
@@ -71,7 +73,7 @@ lab_knob_turn -1
 #sleep 3
 lab_knob_press
 #sleep 5
-test ! -e "$state/trial" && grep -lF "$state/slots/B/libMiniExtensions.so" /proc/[0-9]*/maps 2>/dev/null | head -n 1
+test ! -e "$state/trial" && grep -lF "$root/slots/B/libMiniExtensions.so" /proc/[0-9]*/maps 2>/dev/null | head -n 1
 rm /export/elsi06/entrynav2_store/beta-channel && ln -s /export/bad /export/elsi06/entrynav2_store/beta-channel
 "$runner" stage && test "$(cat "$state/pending")" = 'B A'
 "$runner" prepare-vehicle && test "$(cat "$root/current/VERSION")" = 0.2.2 && test -f "$state/trial"

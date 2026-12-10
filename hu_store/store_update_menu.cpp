@@ -115,7 +115,7 @@ void confirmStoreTrial() {
     fclose(record);
     if (!valid) return;
     char expected[128];
-    snprintf(expected, sizeof(expected), " /var/local/data/entry-store/updater/slots/%c/libMiniExtensions.so\n", pair[2]);
+    snprintf(expected, sizeof(expected), " /opt/entry-store/slots/%c/libMiniExtensions.so\n", pair[2]);
     FILE *maps = fopen("/proc/self/maps", "r");
     if (!maps) return;
     char line[512];
