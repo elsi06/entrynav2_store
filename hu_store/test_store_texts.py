@@ -10,6 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/mini_extensions"))
 import store_texts  # noqa: E402
 
+# Messages of tools/mini_extensions/wifi.sh up to Store 0.2.4.
+OLD_WIFI_HELPER = """
+message 'Heim-WLAN deaktiviert' message 'WLAN-Suche fehlgeschlagen' message 'Suche abgeschlossen'
+message 'Internetzugriff gespeichert' message 'Internetzugriff konnte nicht gesetzt werden'
+message 'GitHub über Heim-WLAN erreichbar' message 'GitHub über Heim-WLAN nicht erreichbar'
+message 'Automatisch verbinden: ein' message 'Automatisch verbinden: aus' message 'WLAN gelöscht'
+message 'WLAN-Schlüssel erforderlich' message 'Anmeldung fehlgeschlagen. Schlüssel oder Empfang prüfen.'
+message 'WLAN verbunden, DHCP fehlgeschlagen' message 'Keine DHCP-Adresse' message 'Verbunden'
+"""
 SOURCES = [ROOT / "hu_store/aa_menu.cpp", ROOT / "hu_store/repository_menu.cpp",
            ROOT / "tools/mini_extensions/menu.cpp"]
 
@@ -42,6 +51,13 @@ class StoreTextsTest(unittest.TestCase):
         self.assertTrue(used)
         self.assertEqual(used - keys, set())
         self.assertNotRegex(script, r"\bmessage '")
+
+    def test_menu_knows_every_message_of_older_helpers(self):
+        # Store updates keep /opt/mini-extensions/wifi.sh from the first installation.
+        menu = (ROOT / "tools/mini_extensions/menu.cpp").read_text(encoding="utf-8")
+        old = set(re.findall(r"message '([^']+)'", OLD_WIFI_HELPER))
+        known = set(re.findall(r'\{"([^"]+)", T_WIFI_[A-Z_]+\}', menu))
+        self.assertEqual(old - known, set())
 
     def test_localize_translates_each_locale(self):
         with tempfile.TemporaryDirectory() as directory:

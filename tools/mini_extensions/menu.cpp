@@ -177,6 +177,35 @@ void textId(unsigned id, unsigned text) {
     instance->updateModel(id, bmw::TextID(text));
 }
 
+// A signed Store update replaces only the plugin slot, so head units that installed Store 0.2.4 or
+// older keep that wifi.sh, which reports these German texts instead of @key.
+unsigned legacyMessage(const char *text) {
+    static const struct {
+        const char *text;
+        unsigned id;
+    } known[] = {
+        {"Heim-WLAN deaktiviert", T_WIFI_DISABLED},
+        {"WLAN-Suche fehlgeschlagen", T_WIFI_SCAN_FAILED},
+        {"Suche abgeschlossen", T_WIFI_SCAN_DONE},
+        {"Internetzugriff gespeichert", T_WIFI_ACCESS_SAVED},
+        {"Internetzugriff konnte nicht gesetzt werden", T_WIFI_ACCESS_FAILED},
+        {"GitHub über Heim-WLAN erreichbar", T_WIFI_GITHUB_OK},
+        {"GitHub über Heim-WLAN nicht erreichbar", T_WIFI_GITHUB_FAILED},
+        {"Automatisch verbinden: ein", T_WIFI_AUTO_ON},
+        {"Automatisch verbinden: aus", T_WIFI_AUTO_OFF},
+        {"WLAN gelöscht", T_WIFI_DELETED},
+        {"WLAN-Schlüssel erforderlich", T_WIFI_KEY_REQUIRED},
+        {"Anmeldung fehlgeschlagen. Schlüssel oder Empfang prüfen.", T_WIFI_LOGIN_FAILED},
+        {"WLAN verbunden, DHCP fehlgeschlagen", T_WIFI_DHCP_FAILED},
+        {"Keine DHCP-Adresse", T_WIFI_NO_DHCP},
+        {"Verbunden", T_WIFI_CONNECTED},
+    };
+    for (const auto &entry : known)
+        if (!strcmp(entry.text, text))
+            return entry.id;
+    return 0;
+}
+
 void status(unsigned note = 0) {
     char text[160] = {};
     unsigned shown = note;
@@ -184,7 +213,7 @@ void status(unsigned note = 0) {
     if (!shown && child)
         shown = T_WIFI_WAIT;
     if (!shown && line("/run/mini-extensions/message", text, sizeof(text)))
-        shown = lookup(text);
+        shown = text[0] == '@' ? lookup(text) : legacyMessage(text);
     textId(40, shown ? shown : T_WIFI_READY);
     char ip[32] = {};
     snprintf(text, sizeof(text), "IP: %s", line("/run/mini-extensions/lease", ip, sizeof(ip)) ? ip : "\xe2\x80\x93");
