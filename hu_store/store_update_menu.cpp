@@ -14,7 +14,9 @@ namespace {
 bmw::PluginApp *instance;
 evo::app::AppRunnable poll;
 pid_t worker;
-bool staging, openAfterCheck, restarting, restartQueued, confirmingRestart;
+bool staging, openAfterCheck, restarting, restartQueued;
+enum class Change { None, Stage, Restart };
+Change requested = Change::None;
 void openNotes();
 int lastMessage = 938;
 
@@ -97,9 +99,14 @@ void openNotes() {
     showReleaseNotes(instance, version, "/run/entry-store-notes", true);
 }
 
+bool confirmationFocus(void *, const bmw::Parcel &value) {
+    if (!evo::app::parcelBool(value)) requested = Change::None;
+    return true;
+}
+
 template <int action> bool handle(void *, const bmw::Parcel &) {
     if (action == 950 || action == 3746) {
-        confirmingRestart = false;
+        requested = Change::None;
         instance->triggerEvent(6950);
         redraw();
         return true;
@@ -109,17 +116,25 @@ template <int action> bool handle(void *, const bmw::Parcel &) {
         return true;
     }
     if (worker || restartQueued) return true;
-    if (action == 951 && updateReady()) {
-        confirmingRestart = true;
+    if (action == 951) {
+        const bool restart = updateReady();
+        requested = restart ? Change::Restart : Change::Stage;
+        instance->updateModel(3740, bmw::TextID(restart ? 3740 : 931));
+        instance->updateModel(3762, bmw::TextID(restart ? 3762 : 3763));
+        instance->updateModel(3743, bmw::TextID(restart ? 3743 : 3764));
         instance->triggerEvent(3754);
         instance->triggerEvent(3755);
         return true;
     }
     if (action == 3747) {
-        const bool confirmed = confirmingRestart && updateReady();
-        confirmingRestart = false;
+        const Change choice = requested;
+        requested = Change::None;
         instance->triggerEvent(6950);
-        if (confirmed) {
+        if (choice == Change::None || (choice == Change::Restart) != updateReady()) {
+            redraw();
+            return true;
+        }
+        if (choice == Change::Restart) {
             char path[] = "/bin/systemctl", option[] = "--no-block", reboot[] = "reboot";
             char *args[] = {path, option, reboot, nullptr};
             pid_t pid;
@@ -131,11 +146,11 @@ template <int action> bool handle(void *, const bmw::Parcel &) {
                 lastMessage = 3744;
                 evo::app::postRunnable(instance, poll, 400);
             }
+            redraw();
+            return true;
         }
-        redraw();
-        return true;
     }
-    staging = action == 951;
+    staging = action == 3747;
     openAfterCheck = action == 953;
     const char *directory = appToolDirectory();
     if (!directory) { lastMessage = 936; redraw(); return true; }
@@ -159,6 +174,7 @@ template <int action> bool handle(void *, const bmw::Parcel &) {
 void registerStoreUpdate(bmw::PluginApp *app) {
     instance = app;
     registerReleaseNotes(app);
+    evo::app::addStateHandler(app, 3750, 1, confirmationFocus);
     evo::app::makeRunnable(poll, finished);
     evo::app::addAction(app, 950, handle<950>);
     evo::app::addAction(app, 951, handle<951>);

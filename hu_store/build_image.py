@@ -114,7 +114,7 @@ def main():
                         help="raw GitHub branch serving the Store-signed runtime app catalog")
     parser.add_argument("--store-public-key", type=Path, default=HERE / "store-release-key.pem",
                         help="public RSA release key in PEM format (defaults to the bundled publisher key)")
-    parser.add_argument("--store-version", default="0.2.2", type=version_number)
+    parser.add_argument("--store-version", default="0.2.3", type=version_number)
     parser.add_argument("--store-release-url", default="https://raw.githubusercontent.com/elsi06/entrynav2_store/beta-channel",
                         help="GitHub beta-channel or latest release asset base URL, or file:///export/... for emulator tests")
     parser.add_argument("--export-store-plugin", type=Path, help="new directory for signing the built plugin")

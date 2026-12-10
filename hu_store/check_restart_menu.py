@@ -14,7 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--version", default="0.2.2")
+    parser.add_argument("--version", default="0.2.3")
     parser.add_argument("--emulator", type=Path, default=Path(__file__).resolve().parents[2] / "EntryEvo-Emulator")
     args = parser.parse_args()
     emulator = args.emulator.resolve()
@@ -29,7 +29,11 @@ def main():
     commands = output / "commands"
     commands.write_text(
         "mount --bind /export/record-systemctl /bin/systemctl\n" + setup +
-        f"echo 'A B' > {pending}\n" + settings(args.version) + prompt + "#screenshot\n" +
+        settings(args.version) + prompt + "#screenshot\n" +
+        PRESS + "! grep -q 'EntryStore update requested' /run/hmi.log\n" +
+        prompt + DOWN + PRESS + logged("/run/hmi.log", "EntryStore update requested") +
+        logged("/run/hmi.log", "EntryStore update result=1") +
+        f"echo 'A B' > {pending}\n" + prompt + "#screenshot\n" +
         PRESS + "test ! -e /run/restart-command\n" +
         prompt + f"rm {pending}\n" + DOWN + PRESS + "test ! -e /run/restart-command\n" +
         f"echo 'A B' > {pending}\n" + prompt + DOWN + PRESS +
@@ -52,7 +56,7 @@ def main():
               if line and not line.startswith("#") and codes.get(str(i)) != "0"]
     if failed:
         raise RuntimeError(f"Failed commands {failed}. See {output/'shell-run.log'}")
-    print("PASS restart prompt, cancel, stale pending record, and confirmed restart request")
+    print("PASS explicit update and restart consent, cancellation and stale pending record")
 
 
 if __name__ == "__main__":

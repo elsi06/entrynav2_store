@@ -31,7 +31,9 @@ def logged(path, text, seconds=45):
 def settings(version):
     return ("lab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n" + DOWN * 3 +
             logged(DLT, "Preview for entryPoint of app 'MiniExtensions'") +
-            PRESS + logged(DLT, "recording state 10 for app") + "#sleep 2\n" + DOWN * 2 +
+            "for attempt in 1 2 3; do lab_knob_press; for i in $(seq 1 9); do "
+            "grep -aq 'recording state 10 for app' /run/dlt-receive.log && break 2; sleep 1; done; done\n" +
+            logged(DLT, "recording state 10 for app") + "#sleep 2\n" + DOWN * 2 +
             PRESS + logged(HMI, f"EntryStore settings version={version}") + "#sleep 2\n#screenshot\n")
 
 
@@ -80,7 +82,7 @@ def boot(product_vm, disk, destination, setup, version, package=None, outcome=No
             script += (DOWN + PRESS + logged(HMI, "EntryStore check result=0", 110) +
                        f'test "$($BB cat /run/entry-store-available)" = {candidate}\n' +
                        "#sleep 2\n#screenshot\n" + read_notes(package, candidate) +
-                       PRESS + logged(HMI, "EntryStore update requested") +
+                       PRESS + logged(DLT, "recording state 3750 for app") + DOWN + PRESS + logged(HMI, "EntryStore update requested") +
                        logged(HMI, "EntryStore update result=0", 110) +
                        f"test -s {STORE}/pending\n" +
                        f'test "$($BB cat {STORE}/current/VERSION)" = {version}\n' +

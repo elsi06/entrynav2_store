@@ -1,5 +1,8 @@
 /* Common lifecycle for locally verified app payloads. Only current changes at activation.
    The slot it replaces stays behind the previous link for one manual rollback. */
+#ifdef STORE_AA_WRITE_WINDOW
+#include "aa_write_window.h"
+#endif
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -432,6 +435,59 @@ static int keep_previous(const char *version) {
     sync();
     return 1;
 }
+static int commit_change(int exists, int del, int back, const char *current, const char *before,
+                         const char *version, const char *payload) {
+    if (!exists && !create_root())
+        return FAIL;
+    if (!owned() && !write_owner(root))
+        return FAIL;
+    if (del) {
+        /* Removes the active and the kept slot together with the root. */
+        if (!uninstall())
+            return FAIL;
+        sync();
+        return 0;
+    }
+    if (back) {
+        /* The abandoned version is removed, so a second rollback finds nothing to restore.
+           App data is not rolled back. */
+        Path slot, dir;
+        join(slot, root, before);
+        join(dir, slot, "plugin");
+        if (!activate(before, has_entries(dir)) || !remove_link(previous))
+            return FAIL;
+        sync();
+        join(slot, root, current);
+        if (!remove_tree(slot))
+            perror("removing abandoned app slot");
+        sync();
+        return 0;
+    }
+    int has_plugin = 0;
+    Path tmp;
+    join(tmp, root, ".stage");
+    if (!prune(current))
+        return FAIL;
+    sync();
+    if (!stage(payload, version, &has_plugin)) {
+        remove_tree(tmp);
+        return FAIL;
+    }
+    /* A private, persistent data directory, kept outside the versioned slots. */
+    if (!aa && (!make_dir(DATA, 0755) || !make_dir(data, 0700)))
+        return FAIL;
+    if (!activate(version, has_plugin))
+        return FAIL;
+    if (*current && !keep_previous(current)) {
+        Path slot;
+        join(slot, root, current);
+        perror("keeping previous app slot");
+        remove_link(previous);
+        remove_tree(slot);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     umask(022);
     if (argc == 4 && !strcmp(argv[1], "compare")) {
@@ -514,53 +570,16 @@ int main(int argc, char **argv) {
         if (update && compare(argv[4], current) <= 0)
             return NOT_NEWER;
     }
-    if (!exists && !create_root())
-        return FAIL;
-    if (!owned() && !write_owner(root))
-        return FAIL;
-    if (del) {
-        /* Removes the active and the kept slot together with the root. */
-        if (!uninstall())
-            return FAIL;
-        sync();
-        return 0;
+    const char *version = argc == 6 ? argv[4] : NULL;
+    const char *payload = argc == 6 ? argv[5] : NULL;
+#ifdef STORE_AA_WRITE_WINDOW
+    if (aa) {
+        struct aa_write_window window = {-1, -1, -1};
+        int result = FAIL;
+        if (aa_begin_write(&window))
+            result = commit_change(exists, del, back, current, before, version, payload);
+        return aa_end_write(&window, result);
     }
-    if (back) {
-        /* The abandoned version is removed, so a second rollback finds nothing to restore.
-           App data is not rolled back. */
-        Path slot, dir;
-        join(slot, root, before);
-        join(dir, slot, "plugin");
-        if (!activate(before, has_entries(dir)) || !remove_link(previous))
-            return FAIL;
-        sync();
-        join(slot, root, current);
-        if (!remove_tree(slot))
-            perror("removing abandoned app slot");
-        sync();
-        return 0;
-    }
-    int has_plugin = 0;
-    Path tmp;
-    join(tmp, root, ".stage");
-    if (!prune(current))
-        return FAIL;
-    sync();
-    if (!stage(argv[5], argv[4], &has_plugin)) {
-        remove_tree(tmp);
-        return FAIL;
-    }
-    /* A private, persistent data directory, kept outside the versioned slots. */
-    if (!aa && (!make_dir(DATA, 0755) || !make_dir(data, 0700)))
-        return FAIL;
-    if (!activate(argv[4], has_plugin))
-        return FAIL;
-    if (*current && !keep_previous(current)) {
-        Path slot;
-        join(slot, root, current);
-        perror("keeping previous app slot");
-        remove_link(previous);
-        remove_tree(slot);
-    }
-    return 0;
+#endif
+    return commit_change(exists, del, back, current, before, version, payload);
 }

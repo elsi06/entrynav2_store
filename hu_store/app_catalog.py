@@ -65,7 +65,8 @@ def build(directory, compiler, catalog, url=CATALOG_URL):
         "aa-fetch": [HERE / "store_online.c", "-lresolv"],
         "aa-upstream": [HERE / "aa_upstream.c", HERE / "vendor/cJSON.c", "-lm"],
         "aa-unpack": [HERE / "aa_install.c"],
-        "store-install": [*aa_flags, HERE / "store_install.c"],
+        "store-install": [*aa_flags, "-DSTORE_AA_WRITE_WINDOW", HERE / "store_install.c",
+                          HERE / "aa_write_window.c"],
         "store-description-text": [HERE / "description_text.c"],
     }.items():
         subprocess.run([*compiler, *sources, "-o", helpers / name], check=True)
