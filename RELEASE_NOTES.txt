@@ -1,2 +1,7 @@
-Gespeicherte WLANs lassen sich unter Heim-WLAN auswählen, verbinden und löschen. „Automatisch verbinden“ lässt sich für jedes Netz einzeln einschalten. Beim HMI-Start versucht der Store, eines der aktivierten Netze zu erreichen.
-Beim MINI mit nachgerüstetem Updater bestätigt das erste Öffnen von Apps die neue Store-Version. Ohne Bestätigung wird beim nächsten HMI-Start die vorige Version geladen.
+GitHub ist im Heim-WLAN standardmäßig für den Store-Katalog, App-Installationen sowie Store- und App-Updates freigegeben. Unter „Heim-WLAN → Internetzugriff“ lässt sich der Zugang abschalten oder auf freien ausgehenden IPv4-Zugriff umstellen. Die Auswahl bleibt gespeichert.
+
+WLAN-Passwörter lassen sich mit der nativen MINI-Texteingabe eingeben. Vor dem Verbinden kann der neu eingegebene Schlüssel zur Kontrolle angezeigt werden.
+
+Nach einem bereitgestellten Store-Update kann iDrive im geparkten Fahrzeug direkt über das Store-Menü neu gestartet werden.
+
+Projektlizenz und Haftungshinweis sind im signierten NOTICE und als eigene Dateien im GitHub-Release enthalten.
