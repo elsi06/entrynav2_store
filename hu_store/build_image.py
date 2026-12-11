@@ -141,7 +141,7 @@ def main():
                         help="raw GitHub branch serving the Store-signed runtime app catalog")
     parser.add_argument("--store-public-key", type=Path, default=HERE / "store-release-key.pem",
                         help="public RSA release key in PEM format (defaults to the bundled publisher key)")
-    parser.add_argument("--store-version", default="0.2.5", type=version_number)
+    parser.add_argument("--store-version", default="0.3.0", type=version_number)
     parser.add_argument("--store-release-url", default="https://raw.githubusercontent.com/elsi06/entrynav2_store/beta-channel",
                         help="GitHub beta-channel or latest release asset base URL, or file:///export/... for emulator tests")
     parser.add_argument("--export-store-plugin", type=Path, help="new directory for signing the built plugin")
@@ -172,7 +172,21 @@ def main():
         sys.path.insert(0, str(emulator / "android_auto"))
         from build import arm_compiler
         catalog = app_catalog.load(args.app_catalog)
-        app_catalog.build(tmp, arm_compiler(), catalog, args.catalog_url)
+        # The stable bootstrap, built once for the image and for the plugin, which carries it
+        # so a Store update can bring older installations up to date.
+        boot = tmp / "bootstrap"
+        boot.mkdir()
+        fetch_flags = ["-DSTORE_LAB_FILES=1"] if lab_feed else []
+        subprocess.run([*arm_compiler(), *fetch_flags, HERE / "store_online.c", "-lresolv",
+                        "-o", boot / "store-fetch"], check=True)
+        subprocess.run([*arm_compiler(), HERE / "store_switch.c", "-o", boot / "store-switch"], check=True)
+        subprocess.run([*arm_compiler(), HERE / "store_online.c", "-lresolv", "-o", boot / "store-online"], check=True)
+        shutil.copyfile(HERE / "store-update.sh", boot / "store-update.sh")
+        for name in ("wifi.sh", "lease.sh"):
+            shutil.copyfile(HERE.parent / "tools/mini_extensions" / name, boot / name)
+        for name in ("store-network.sh", "access.sh"):
+            shutil.copyfile(HERE / name, boot / name)
+        app_catalog.build(tmp, arm_compiler(), catalog, args.catalog_url, bootstrap=boot)
         sources = ["-DSTORE_EMBEDDED_WIFI", "-include", str(HERE / "aa_menu.hpp"), "-include", str(HERE / "store_update_menu.hpp"),
                    "-I", tmp, HERE / "aa_menu.cpp", HERE / "repository_menu.cpp", HERE / "store_update_menu.cpp", HERE / "release_notes.cpp", HERE / "app_payload.cpp"]
         wifi_builder.build(emulator, kit, extend_layout=lambda pkg, actions: store_layout(pkg, actions, catalog, tmp / "repository_actions.inc"), extra_sources=sources)
@@ -188,22 +202,22 @@ def main():
         if b"-----BEGIN CERTIFICATE-----" not in ca or b"PRIVATE KEY" in ca:
             raise ValueError("Expected a public CA certificate bundle")
         (helpers / "store-ca.pem").write_bytes(ca)
-        shutil.copyfile(HERE / "store-network.sh", helpers / "store-network.sh")
-        shutil.copyfile(HERE / "access.sh", helpers / "access.sh")
-        subprocess.run([*arm_compiler(), HERE / "store_online.c", "-lresolv", "-o", helpers / "store-online"], check=True)
+        for name in ("store-network.sh", "access.sh", "store-online"):
+            shutil.copy(boot / name, helpers / name)  # keeps the executable mode for debugfs
+        for name in ("wifi.sh", "lease.sh"):
+            if (helpers / name).read_bytes() != (boot / name).read_bytes():
+                raise RuntimeError(f"Plugin build changed {name}; the bootstrap copy would differ")
         store = tmp / "entry-store"
         slot = store / "slots/A"
         slot.parent.mkdir(parents=True)
         (kit / NAME).rename(slot)
         (slot / "VERSION").write_text(args.store_version + "\n", encoding="ascii")
-        shutil.copyfile(HERE / "store-update.sh", store / "store-update.sh")
+        for name in ("store-update.sh", "store-fetch", "store-switch"):
+            shutil.copy(boot / name, store / name)
+        shutil.copyfile(HERE / "bootstrap-generation", store / "bootstrap-generation")
         subprocess.run(["openssl", "rsa", "-pubin", "-in", args.store_public_key,
                         "-pubout", "-out", store / "release.pem"], check=True)
         (store / "release-url").write_text(args.store_release_url + "\n", encoding="ascii")
-        fetch_flags = ["-DSTORE_LAB_FILES=1"] if lab_feed else []
-        subprocess.run([*arm_compiler(), *fetch_flags, HERE / "store_online.c", "-lresolv",
-                        "-o", store / "store-fetch"], check=True)
-        subprocess.run([*arm_compiler(), HERE / "store_switch.c", "-o", store / "store-switch"], check=True)
         hmi_wrapper = tmp / "hmi-wrapper"
         hmi_wrapper.write_text('#!/bin/sh\nexec /opt/entry-store/store-update.sh boot "$@"\n')
         destinations = {STORE: store, "/opt/mini-extensions": helpers}

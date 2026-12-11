@@ -1,0 +1,7 @@
+Updater stays current: the Store now also carries its updater outside the plugin slots, that is the update script, downloader, slot switch and Wi-Fi helpers. After the trial is confirmed, the next check for updates brings an older updater up to date. The release key and the update address stay unchanged.
+
+Installer for your computer: a new program for Windows, macOS and Linux installs, checks and updates the Store over SSH, sets up home Wi-Fi if you like and restarts the head unit over SSH or ENET. It takes the newest version; older ones can be chosen by hand. A step-by-step guide is included.
+
+Every version can be updated straight to the newest one, for example 0.2.3 to 0.3.0.
+
+Update or restart only with the vehicle parked and its power supply secured. An update can fail and leave iDrive permanently unusable. Use at your own risk.

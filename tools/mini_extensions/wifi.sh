@@ -25,8 +25,42 @@ valid_key() {
 }
 profile_exists() { [ -f "$profiles/$1" ] && [ ! -L "$profiles/$1" ]; }
 cli() { "$bin/wpa_cli" -p "$run/ctrl" -i "$iface" "$@"; }
-# The menu shows @key as that runtime text of texts.tsv, in the iDrive language.
-message() { printf '%s\n' "$1" > "$run/msg.new"; mv "$run/msg.new" "$run/message"; }
+# The menu shows @key as that runtime text of texts.tsv, in the iDrive language. Store plugins
+# before 0.2.5 show the message itself, so they get the German text wifi.sh wrote then: a Store
+# update can bring this helper to a head unit that later restores such a plugin.
+store_version=/opt/entry-store/current/VERSION
+legacy_menu() {
+    version=$(cat "$store_version" 2>/dev/null) || return 1
+    version=${version%%-*}
+    major=${version%%.*}; rest=${version#*.}; minor=${rest%%.*}; patch=${rest#*.}
+    case "$major.$minor.$patch" in *[!0-9.]*|*..*|.*|*.) return 1;; esac
+    [ "$major" -eq 0 ] && { [ "$minor" -lt 2 ] || { [ "$minor" -eq 2 ] && [ "$patch" -lt 5 ]; }; }
+}
+legacy_text() {
+    case "$1" in
+        @wifi_disabled) echo 'Heim-WLAN deaktiviert';;
+        @wifi_scan_failed) echo 'WLAN-Suche fehlgeschlagen';;
+        @wifi_scan_done) echo 'Suche abgeschlossen';;
+        @wifi_access_saved) echo 'Internetzugriff gespeichert';;
+        @wifi_access_failed) echo 'Internetzugriff konnte nicht gesetzt werden';;
+        @wifi_github_ok) echo 'GitHub über Heim-WLAN erreichbar';;
+        @wifi_github_failed) echo 'GitHub über Heim-WLAN nicht erreichbar';;
+        @wifi_auto_on) echo 'Automatisch verbinden: ein';;
+        @wifi_auto_off) echo 'Automatisch verbinden: aus';;
+        @wifi_deleted) echo 'WLAN gelöscht';;
+        @wifi_key_required) echo 'WLAN-Schlüssel erforderlich';;
+        @wifi_login_failed) echo 'Anmeldung fehlgeschlagen. Schlüssel oder Empfang prüfen.';;
+        @wifi_dhcp_failed) echo 'WLAN verbunden, DHCP fehlgeschlagen';;
+        @wifi_no_dhcp) echo 'Keine DHCP-Adresse';;
+        @wifi_connected) echo 'Verbunden';;
+        *) echo "$1";;
+    esac
+}
+message() {
+    text=$1
+    if legacy_menu; then text=$(legacy_text "$1"); fi
+    printf '%s\n' "$text" > "$run/msg.new"; mv "$run/msg.new" "$run/message"
+}
 stop_dhcp() {
     if [ -f "$run/dhcp.pid" ]; then
         pid=$(cat "$run/dhcp.pid")

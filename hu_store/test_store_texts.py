@@ -1,6 +1,7 @@
 """Check the iDrive text translations and the runtime message IDs the menus use."""
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,33 @@ class StoreTextsTest(unittest.TestCase):
         self.assertTrue(used)
         self.assertEqual(used - keys, set())
         self.assertNotRegex(script, r"\bmessage '")
+
+    def wifi_message(self, version, key):
+        # Runs the message functions of wifi.sh against a temporary VERSION file.
+        script = (ROOT / "tools/mini_extensions/wifi.sh").read_text(encoding="utf-8")
+        start = script.index("store_version=")
+        end = script.index("\nstop_dhcp()")
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            if version is not None:
+                (folder / "VERSION").write_text(version + "\n", encoding="ascii")
+            body = script[start:end].replace("/opt/entry-store/current/VERSION", str(folder / "VERSION"))
+            subprocess.run(["sh", "-euc", f'run="$1"\n{body}\nmessage "$2"', "sh", directory, key], check=True)
+            return (folder / "message").read_text(encoding="utf-8").rstrip("\n")
+
+    def test_wifi_helper_writes_german_text_for_older_store_plugins(self):
+        # The bootstrap refresh of Store 0.3.0 brings this wifi.sh to head units whose kept slot may
+        # hold a plugin from before 0.2.5, which shows the message itself.
+        script = (ROOT / "tools/mini_extensions/wifi.sh").read_text(encoding="utf-8")
+        old = re.findall(r"message '([^']+)'", OLD_WIFI_HELPER)
+        keys = sorted(set(re.findall(r"\bmessage @([a-z0-9_]+)", script)))
+        self.assertEqual(len(keys), len(old))
+        legacy = {self.wifi_message("0.2.4", "@" + key) for key in keys}
+        self.assertEqual(legacy, set(old))
+        for version in ("0.1.0", "0.2.0", "0.2.3", "0.2.4-beta.1"):
+            self.assertEqual(self.wifi_message(version, "@wifi_scan_done"), "Suche abgeschlossen", version)
+        for version in ("0.2.5", "0.2.10", "0.3.0", "1.0.0", "garbage", "", None):
+            self.assertEqual(self.wifi_message(version, "@wifi_scan_done"), "@wifi_scan_done", version)
 
     def test_menu_knows_every_message_of_older_helpers(self):
         # Store updates keep /opt/mini-extensions/wifi.sh from the first installation.

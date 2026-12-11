@@ -120,6 +120,10 @@ case "$1" in
     internet|hop|check|stage)
         op=$1
         if [ "$op" = check ] || [ "$op" = stage ]; then
+            # A Store plugin that passed its trial brings the bootstrap outside its slot up to date.
+            if [ -f "$helpers/store-bootstrap.sh" ]; then
+                sh "$helpers/store-bootstrap.sh" || echo "EntryStore bootstrap refresh failed" >&2
+            fi
             read -r url < /opt/entry-store/release-url
             case "$url" in file:///export/*) exec /opt/entry-store/store-update.sh "$op";; esac
         fi
