@@ -1,6 +1,8 @@
 #!/bin/sh
 # Discover a release, then pin its publisher key after confirmation in iDrive
 # or after matching the key fingerprint listed in the signed Store catalog.
+# Exit codes: 4 download, 5 invalid, 6 storage, 7 taken, 8 older catalog or key generation,
+# 9 key differs from the catalog, 10 publisher key revoked, 11 catalog expired.
 set -eu
 umask 077
 export LC_ALL=C
@@ -11,9 +13,8 @@ state=/var/local/data/entry-store
 sources=$state/sources
 catalog=$state/catalog
 preview=/run/entry-store-source-preview
-# The catalog shares the Store's trust root, which lives outside the update slots.
-catalog_key=/opt/entry-store/release.pem
-check=/run/entry-store-catalog-check
+# Catalog checks. The release key outside the update slots is the trust root for every format.
+. "$tools/catalog-lib.sh"
 op=${1:-}
 case "$op" in
     discover) [ "$#" = 2 ] ;;
@@ -55,6 +56,12 @@ available() {
         saved=$("$bb" cat "$entry/REPO") || return 1
         [ "$(fold "$saved")" != "$requested" ] || return 1
     done
+}
+
+# Whether the verified saved catalog revokes this fingerprint. Without a valid format 3 catalog the
+# driver's own comparison of the fingerprint is the only check, as before format 3.
+revoked() {
+    saved_catalog_valid && catalog_revokes "$1"
 }
 
 discover() {
@@ -100,6 +107,7 @@ discover() {
     case "$fingerprint" in *[!0-9a-fA-F]*) exit 5;; esac
     [ "${#fingerprint}" = 64 ] || exit 5
     printf '%s\n' "$fingerprint" | "$bb" tr 'a-f' 'A-F' > "$work/FINGERPRINT"
+    if revoked "$("$bb" cat "$work/FINGERPRINT")"; then exit 10; fi
     "$bb" mv "$work" "$preview" || exit 6
 }
 
@@ -109,6 +117,7 @@ trust() {
     [ "$(fold "$canonical")" = "$requested" ] || exit 5
     id=$("$bb" cat "$preview/ID") || exit 5
     available || exit 7
+    if revoked "$1"; then "$bb" rm -rf "$preview"; exit 10; fi
     # Rename on the same persistent filesystem makes incomplete enrollment invisible.
     work=$("$bb" mktemp -d "$sources/.new.XXXXXX") || exit 6
     trap '"$bb" rm -rf "$work"' EXIT
@@ -120,76 +129,42 @@ trust() {
     "$bb" rm -rf "$preview"
 }
 
-# Accept only a canonical, Store-signed catalog file in a format this Store reads: 1, or 2, which
-# adds withdraw lines after the apps. A second argument requires one format. Sets $serial and $format.
-catalog_valid() {
-    [ -f "$1" ] && [ -f "$1.sig" ] || return 1
-    [ "$("$bb" wc -c < "$1")" -le 65536 ] || return 1
-    "$ssl" dgst -sha256 -verify "$catalog_key" -signature "$1.sig" "$1" >/dev/null || return 1
-    "$bb" awk -v want="${2:-}" '
-        # Whether version v follows the previous withdraw line version l.
-        function later(  i) {
-            for (i=1; i<=3; i++) if (v[i]+0 != l[i]+0) return v[i]+0 > l[i]+0
-            return 0
-        }
-        function badrepo(r,  p) {
-            if (split(r, p, "/") != 2) return 1
-            if (p[1] !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ || length(p[1]) > 39) return 1
-            return p[2] !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ || length(p[2]) > 100
-        }
-        NR==1 {if (($0!="entrynav2-store-catalog 1" && $0!="entrynav2-store-catalog 2") ||
-                   (want!="" && $2!=want)) bad=1
-               fmt=$2; print; next}
-        NR==2 {if (NF!=2 || $1!="serial" || $2!~/^[1-9][0-9]*$/ || length($2)>10) bad=1
-               print "serial " $2; next}
-        # withdraw <id> <version>: format 2, after all apps, for a listed app, ordered by ID and version.
-        $1=="withdraw" {
-            n=split($3, v, ".")
-            if (fmt!="2" || NF!=3 || !seen[$2] || n!=3) bad=1
-            for (i=1; i<=3; i++) if (v[i]!~/^(0|[1-9][0-9]*)$/ || length(v[i])>6) bad=1
-            if (withdrawn && ($2<last || ($2==last && !later()))) bad=1
-            last=$2; l[1]=v[1]; l[2]=v[2]; l[3]=v[3]; withdrawn++
-            print $1 " " $2 " " $3
-            next
-        }
-        {
-            if (withdrawn) bad=1
-            prefix = "app " $2 " " $3 " " $4 " "
-            name = substr($0, length(prefix) + 1)
-            if ($1!="app" || $2!~/^[a-z][a-z0-9-]*$/ || length($2)>48 ||
-                $2=="android-auto" || $2=="entryaad" || $2=="miniextensions" ||
-                $3!~/^[0-9A-F]+$/ || length($3)!=64 || badrepo($4) ||
-                name!~/^[A-Za-z0-9][A-Za-z0-9 ._()-]*$/ || name~/ $/ || length(name)>40 ||
-                seen[$2]++ || repos[tolower($4)]++) bad=1
-            print prefix name
-            count++
-        }
-        END {exit (bad || NR<2 || count>256 || withdrawn>count*64)}' "$1" > "$check" || return 1
-    # Reject bytes awk may have dropped, such as NULs, or irregular spacing.
-    "$bb" cmp "$1" "$check" >/dev/null || return 1
-    format=$("$bb" awk 'NR==1{print $2}' "$1")
-    serial=$("$bb" awk 'NR==2{print $2}' "$1")
-}
-
-newer_or_same() { "$bb" awk -v n="$1" -v o="$2" 'BEGIN{exit !(n+0 >= o+0)}'; }
-
 if [ "$op" = catalog-refresh ]; then
     url=$("$bb" cat "$tools/catalog-url") || exit 5
     case "$url" in *[!A-Za-z0-9_./:-]*) exit 5;; https://raw.githubusercontent.com/*/*/*) ;; *) exit 5;; esac
     work=$("$bb" mktemp -d /run/entry-store-catalog.XXXXXX) || exit 6
     trap '"$bb" rm -rf "$work"' EXIT
-    # Prefer format 2. Fall back to format 1 only until this head unit has accepted format 2, so a
-    # missing newer file cannot bring back a catalog without the lines only format 2 carries.
-    version=2
-    name=store-catalog-2.txt
-    if ! "$tools/aa-fetch" "$url/$name" "$work/$name"; then
-        [ ! -f "$state/catalog-2-serial" ] || exit 4
-        version=1
-        name=store-catalog.txt
-        "$tools/aa-fetch" "$url/$name" "$work/$name" || exit 4
+    # Prefer format 3, signed with the catalog key that catalog-key.txt delegates. Fall back to
+    # format 2, then 1, both signed with the release key, only until this head unit has accepted
+    # the newer format, so a missing file cannot bring back a catalog without its newer lines.
+    version=3
+    name=store-catalog-3.txt
+    key=$catalog_root
+    if "$tools/aa-fetch" "$url/$name" "$work/$name"; then
+        for asset in catalog-key.txt catalog-key.txt.sig catalog-key.pem; do
+            "$tools/aa-fetch" "$url/$asset" "$work/$asset" || exit 4
+        done
+        delegation_valid "$work" || exit 5
+        known=0
+        if [ -f "$state/catalog-key-generation" ]; then known=$("$bb" cat "$state/catalog-key-generation") || exit 6; fi
+        case "$known" in ''|*[!0-9]*) exit 6;; esac
+        # A higher generation retires every earlier catalog key on this head unit.
+        newer_or_same "$generation" "$known" || exit 8
+        fresh_generation=$generation
+        key=$work/catalog-key.pem
+    else
+        [ ! -f "$state/catalog-3-serial" ] || exit 4
+        version=2
+        name=store-catalog-2.txt
+        if ! "$tools/aa-fetch" "$url/$name" "$work/$name"; then
+            [ ! -f "$state/catalog-2-serial" ] || exit 4
+            version=1
+            name=store-catalog.txt
+            "$tools/aa-fetch" "$url/$name" "$work/$name" || exit 4
+        fi
     fi
     "$tools/aa-fetch" "$url/$name.sig" "$work/$name.sig" || exit 4
-    catalog_valid "$work/$name" "$version" || exit 5
+    catalog_valid "$work/$name" "$version" "$key" || exit 5
     fresh=$serial
     # Each format keeps its own serial. Format 1 keeps the file name older Stores use.
     serial_file=$state/catalog-serial
@@ -197,15 +172,26 @@ if [ "$op" = catalog-refresh ]; then
     saved=0
     if [ -f "$serial_file" ]; then saved=$("$bb" cat "$serial_file") || exit 6; fi
     case "$saved" in ''|*[!0-9]*) exit 6;; esac
-    # Never return to an older signed catalog, which could re-list a withdrawn key.
+    # Never return to an older signed catalog, which could re-list a withdrawn or revoked key.
     newer_or_same "$fresh" "$saved" || exit 8
-    if [ "$fresh" = "$saved" ] && catalog_valid "$catalog/store-catalog.txt" "$version"; then
+    if [ "$fresh" = "$saved" ] && saved_catalog_valid && [ "$format" = "$version" ]; then
         "$bb" cmp "$work/$name" "$catalog/store-catalog.txt" >/dev/null || exit 5
-        exit 0
+        # Same catalog. Save it again only if its delegation changed, for example to a new key.
+        [ "$version" = 3 ] && ! "$bb" cmp "$work/catalog-key.txt" "$catalog/catalog-key.txt" >/dev/null || exit 0
     fi
     "$bb" mkdir -p "$catalog" || exit 6
     printf '%s\n' "$fresh" > "$state/.catalog-serial-next" || exit 6
     "$bb" mv "$state/.catalog-serial-next" "$serial_file" || exit 6
+    # The key comes first. A crash before the catalog follows leaves a pair that does not verify,
+    # which blocks catalog apps until the next refresh instead of trusting an unverified file.
+    if [ "$version" = 3 ]; then
+        printf '%s\n' "$fresh_generation" > "$state/.catalog-key-generation-next" || exit 6
+        "$bb" mv "$state/.catalog-key-generation-next" "$state/catalog-key-generation" || exit 6
+        for asset in catalog-key.pem catalog-key.txt catalog-key.txt.sig; do
+            "$bb" cp "$work/$asset" "$catalog/.$asset-next" || exit 6
+            "$bb" mv "$catalog/.$asset-next" "$catalog/$asset" || exit 6
+        done
+    fi
     # iDrive lists the saved catalog under one name, whichever format it holds.
     for suffix in '' .sig; do
         "$bb" cp "$work/$name$suffix" "$catalog/.store-catalog.txt$suffix-next" || exit 6
@@ -217,10 +203,13 @@ fi
 
 if [ "$op" = catalog-add ]; then
     wanted=$2
-    catalog_valid "$catalog/store-catalog.txt" || exit 5
+    saved_catalog_valid || exit 5
+    # A format 3 catalog past its expiry may miss newer revocations, so it vouches for no new key.
+    if catalog_expired; then exit 11; fi
     entry=$("$bb" awk -v id="$wanted" 'NR>2 && $1=="app" && $2==id {print $3 " " $4}' "$catalog/store-catalog.txt")
     [ -n "$entry" ] || exit 5
     pinned=${entry%% *}
+    if catalog_revokes "$pinned"; then exit 10; fi
     use_repository "${entry#* }" || exit 5
     discover
     # The catalog vouches for this key, which replaces the manual comparison.

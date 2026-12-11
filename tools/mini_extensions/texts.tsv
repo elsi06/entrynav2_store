@@ -99,6 +99,8 @@ id	key	en	de
 20031	status_canceled	Canceled	Abgebrochen
 20032	status_restart_requested	Restart requested	Neustart angefordert
 20033	status_restart_failed	Restart failed	Neustart fehlgeschlagen
+20034	status_key_revoked	Publisher key revoked	Herausgeber-Schlüssel gesperrt
+20035	status_catalog_stale	Catalog expired. Refresh it.	Katalog abgelaufen. Aktualisieren.
 # Permission review (aa_menu.cpp)
 20050	review_install	This app uses (declared):	Diese App nutzt (laut Angabe):
 20051	review_update	The update also uses (declared):	Zusätzlich genutzt (laut Angabe):

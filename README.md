@@ -188,17 +188,35 @@ For Android Auto the adapter reads the stable tag, release body, and official ar
 
 Connect to Wi-Fi and open **Media/Radio → Apps → App catalog**. The Store downloads the signed catalog on first use and keeps it for offline browsing. Select **Refresh catalog** to fetch the latest list. **Next page** appears when the catalog has more than four apps. Select an app to add its repository. The catalog pins each publisher's key fingerprint, so the Store adds the repository without the manual fingerprint comparison and opens the app. Apps that are already added show a check mark (✓).
 
-The head unit accepts only a catalog signed with the Store release key and never returns to a catalog with a lower serial number. The catalog exists in two formats with the same apps. Current Stores read format 2 and fall back to format 1 only until they have accepted a format 2 catalog. Stores that predate format 2 keep reading format 1. Each format has its own serial on the head unit. If a repository's published key differs from the catalog, the Store refuses to add it. A format 2 catalog can also withdraw versions of a listed app. **Check for updates** refreshes the catalog first, then neither offers nor installs a withdrawn version. If the installed version is withdrawn, it suggests **Restore previous version**. Developers submit apps with a pull request to [`catalog/`](catalog/README.md).
+The head unit accepts only a signed catalog and never returns to a catalog with a lower serial number. The catalog exists in three formats with the same apps. Format 1 and 2 are signed with the Store release key. Format 3 is signed with a separate catalog key, which the release key vouches for in `catalog-key.txt`. Stores with format 3 support prefer it and fall back to format 2, then 1, only until they have accepted the newer format. Older Stores keep reading format 2 or 1. Each format has its own serial on the head unit. If a repository's published key differs from the catalog, the Store refuses to add it. Format 2 and 3 can withdraw versions of a listed app. **Check for updates** refreshes the catalog first, then neither offers nor installs a withdrawn version. If the installed version is withdrawn, it suggests **Restore previous version**. Developers submit apps with a pull request to [`catalog/`](catalog/README.md).
+
+Format 3 adds two protections:
+
+- **Revoked publisher keys.** The catalog lists keys the head unit must no longer trust, for every app, whether it came from the catalog or was added by hand. **Check for updates**, **Install** and **Update** then show “Publisher key revoked”, and a repository signed with such a key cannot be added. **Delete** stays available.
+- **Expiry.** Each format 3 catalog carries an expiry date, 90 days after signing by default. Once a head unit's saved catalog has expired and no newer one can be downloaded, the Store offers no install or update of the apps the catalog lists and adds no catalog app. The app screen shows “Catalog expired. Refresh it.” This keeps a head unit that cannot reach the catalog from silently missing withdrawals and revocations. Apps that are already installed keep running.
 
 #### Publish the catalog
 
-The catalog branch serves four files at its root: format 1 as `store-catalog.txt` and `store-catalog.txt.sig`, and format 2 as `store-catalog-2.txt` and `store-catalog-2.txt.sig`. Format 2 starts with the header `entrynav2-store-catalog 2` and is where new line types go. It adds `withdraw <id> <version>` lines after the apps, sorted by ID and version, from each submission's optional `withdrawn` list. The build writes both formats from the same submissions with the same serial. The head unit re-renders each file and accepts only its exact canonical bytes. Sign the merged submissions with the Store release key and a serial number higher than the published one, for example the date plus a counter.
+The Store release key is the trust root and stays offline. It signs only a delegation of the catalog key, `catalog-key.txt`, which names the catalog key's fingerprint and a generation number. Create the catalog key once and delegate it:
 
 ```sh
-python3 hu_store/store_catalog.py build catalog catalog-assets --serial 2026120801 --signing-key /path/to/private-key.pem
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out catalog-key.pem
+python3 hu_store/store_catalog.py delegate catalog-delegation --root-key /path/to/release-private-key.pem --catalog-key catalog-key.pem --generation 1
 ```
 
-Commit exactly those four files to the root of the `store-catalog` branch in one commit. For the first catalog, create that branch with its own history. Builds read the catalog from `https://raw.githubusercontent.com/elsi06/entrynav2_store/store-catalog`. Use `--catalog-url` with `build_image.py` to select another branch. The URL travels inside the signed Store plugin.
+To replace the catalog key, for example after a leak, delegate a new key with a higher generation. A head unit that accepted a generation refuses catalogs signed under every lower one.
+
+Sign the merged submissions with the catalog key and a serial number higher than the published one, for example the date plus a counter:
+
+```sh
+python3 hu_store/store_catalog.py build catalog catalog-assets --serial 2026121101 --catalog-key catalog-key.pem --delegation catalog-delegation
+```
+
+The output holds format 3 as `store-catalog-3.txt` and `store-catalog-3.txt.sig` plus `catalog-key.txt`, `catalog-key.txt.sig` and `catalog-key.pem`. `--valid-days` sets the expiry, up to 366 days. Publish a new catalog well before it expires. Format 3 starts with `entrynav2-store-catalog 3`, then `serial`, then `expires <Unix time>`, the `app` lines, the `withdraw` lines sorted by ID and version, and `revoke <fingerprint>` lines sorted, from [`catalog/revoked.txt`](catalog/README.md#revoke-a-publisher-key). The head unit re-renders each file and accepts only its exact canonical bytes.
+
+Stores without format 3 support still read format 1 and 2, which only the release key can sign. Add `--legacy-signing-key /path/to/release-private-key.pem` to write them as well, as `store-catalog.txt`, `store-catalog-2.txt` and their signatures. Without it they stay as last published, and older Stores keep that catalog. They never see revocations or expiry.
+
+Commit the output files to the root of the `store-catalog` branch in one commit, replacing the files with the same names. For the first catalog, create that branch with its own history. Builds read the catalog from `https://raw.githubusercontent.com/elsi06/entrynav2_store/store-catalog`. Use `--catalog-url` with `build_image.py` to select another branch. The URL travels inside the signed Store plugin.
 
 ### Add a repository in iDrive
 
@@ -254,7 +272,7 @@ python3 hu_store/check_user_source.py artifacts/hu-store/store.ext4 artifacts/hu
 python3 hu_store/check_catalog.py artifacts/hu-store/catalog-test
 ```
 
-`hu_store/check_catalog.py` builds an image that trusts a temporary Store key, serves a signed catalog over the simulated home WLAN, and adds and installs an app from it in iDrive. It also checks that a repository with a different key, an older catalog and a forged catalog are refused.
+`hu_store/check_catalog.py` builds an image that trusts a temporary Store key, serves a signed catalog over the simulated home WLAN, and adds and installs an app from it in iDrive. It also checks that a repository with a different key, an older catalog and a forged catalog are refused, and covers format 3: the delegated catalog key, key rotation, an expired catalog and revoked publisher keys.
 
 ## License
 

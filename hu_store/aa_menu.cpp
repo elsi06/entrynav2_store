@@ -332,6 +332,10 @@ void finished(void *) {
         message = T_STATUS_WITHDRAWN;
     else if (code == 12)
         message = T_STATUS_WITHDRAWN_RESTORE;
+    else if (code == 13)
+        message = T_STATUS_KEY_REVOKED;
+    else if (code == 14)
+        message = T_STATUS_CATALOG_STALE;
     status = message;
     redraw();
     if (showAfterCheck && (code == 0 || code == 2))

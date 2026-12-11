@@ -88,7 +88,7 @@ For example, a project that builds a reader executable and ships map tiles can d
 | `vehicle-bus` | reads or sends MOST, CAN or diagnostic messages |
 | `wifi` | reads or changes Wi-Fi settings or saved networks |
 
-Permissions are a declaration, not a sandbox. Store apps still run with the head unit's full rights. The list tells the driver what to expect, and catalog reviewers ask you to justify each permission. Declare everything your app does. An app that declares nothing installs without a review screen. Before an update, iDrive shows only permissions the installed version did not have. The approval is bound to the manifest digest the driver reviewed. If a new check replaces the offer, iDrive asks the driver to check again.
+Permissions are a declaration, not a sandbox. Store apps still run with the head unit's full rights, and HMI plugins load into the iDrive process itself, so the Store cannot confine them. The list tells the driver what to expect, and catalog reviewers ask you to justify each permission. For catalog submissions, CI also scans your published files for hints of undeclared permissions. Declare everything your app does. An app that declares nothing installs without a review screen. Before an update, iDrive shows only permissions the installed version did not have. The approval is bound to the manifest digest the driver reviewed. If a new check replaces the offer, iDrive asks the driver to check again.
 
 All input paths must remain inside the project. Symlinks, absolute paths, parent traversal and arbitrary device destinations are rejected. Executables in `bin/` and shared objects in `plugin/` are installed with mode 0755. Other files use 0644.
 

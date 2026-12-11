@@ -24,4 +24,4 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest discover -s hu_store
       - name: Validate catalog submissions against published channels
-        run: python3 hu_store/store_catalog.py validate catalog --online
+        run: python3 hu_store/store_catalog.py validate catalog --online --audit

@@ -186,6 +186,8 @@ unsigned failure(int code) {
     case 7: return T_REPO_REGISTERED;
     case 8: return T_CATALOG_NEWER;
     case 9: return T_CATALOG_KEY_DIFFERS;
+    case 10: return T_STATUS_KEY_REVOKED;
+    case 11: return T_STATUS_CATALOG_STALE;
     default: return T_REPO_FAILED;
     }
 }
