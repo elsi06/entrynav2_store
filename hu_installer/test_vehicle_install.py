@@ -172,6 +172,7 @@ class VehicleInstallTest(unittest.TestCase):
         self.assertEqual((store / "bootstrap-generation").read_text(), "1\n")
 
 
+@unittest.skipIf(sys.platform == "win32", "head-unit shell script; needs symlinks and a POSIX shell")
 class BootstrapRefreshTest(unittest.TestCase):
     """hu_store/store-bootstrap.sh, run from a Store plugin's helper directory."""
     SCRIPT = SCRIPT.with_name("store-bootstrap.sh")
