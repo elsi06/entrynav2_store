@@ -52,6 +52,8 @@ The root password is asked once per run, also on Windows, and handed to each SSH
 
 Every run writes a JSON report. Reports, backups, support files, the download cache and the pinned SSH host keys (one per VIN) are kept in `%LOCALAPPDATA%\EntryNav2Store` on Windows, `~/Library/Application Support/EntryNav2Store` on macOS and `~/.local/state/entrynav2-store` on Linux. Pass `--host`, `--gateway`, `--source` or `--interface` if automatic detection picks the wrong adapter.
 
+Push a tag such as `installer-v0.1.1` to publish the installer. The workflow builds every program, attaches `LICENSE`, `DISCLAIMER.md` and `SHA256SUMS`, and records a signed build provenance for each program. `gh attestation verify entry-store-installer-windows-x64.exe --repo elsi06/entrynav2_store` confirms that a download was built by that workflow from this repository. The programs are not signed with an Apple or Microsoft certificate.
+
 The installer and `install.sh` are tested against a simulated gateway and a simulated head-unit file system. Their first run on a car is still to come.
 
 ### Manual first installation
@@ -128,7 +130,7 @@ Build with `--export-store-plugin <directory>` to export the plugin. Package and
 python3 hu_store/store_release.py plugin release-assets --version 0.1.0 --signing-key /path/to/private-key.pem --notes release-notes.txt
 ```
 
-Attach the files in `release-assets/` to the GitHub prerelease under their original names, together with the repository’s `LICENSE` and `DISCLAIMER.md`. Also attach the signed base kit for the vehicle installer, built from the same image and signed with the same key:
+Attach the files in `release-assets/` to the GitHub prerelease under their original names. Their signed `NOTICE` already carries the project license, its `Required Notice` line and the disclaimer, so `LICENSE` and `DISCLAIMER.md` are not attached separately. Also attach the signed base kit for the vehicle installer, built from the same image and signed with the same key:
 
 ```sh
 python3 hu_store/package_base_kit.py artifacts/hu-store/store.ext4 entrynav2-store-base.tar.gz --signing-key /path/to/private-key.pem

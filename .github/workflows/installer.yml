@@ -103,17 +103,31 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write  # Sigstore certificate for the build provenance
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          sparse-checkout: docs/installer-release.md
+          sparse-checkout: |
+            docs/installer-release.md
+            LICENSE
+            DISCLAIMER.md
           sparse-checkout-cone-mode: false
       - run: cp docs/installer-release.md notes.md
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: assets
           merge-multiple: true
+      # The programs carry this project's code, so each copy comes with its license and Required Notice.
+      - run: cp LICENSE DISCLAIMER.md assets/
+      # Provenance: `gh attestation verify FILE --repo elsi06/entrynav2_store` shows that a download was
+      # built by this workflow from this repository's tagged commit.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            assets/entry-store-installer*
       - name: Publish prerelease with checksums
         env:
           GH_TOKEN: ${{ github.token }}
