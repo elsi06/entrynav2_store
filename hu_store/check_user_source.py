@@ -85,27 +85,32 @@ def enroll():
 
 
 def install():
+    # Not installed and not checked: Check for updates (focused), Description.
     return (DOWN + PRESS + hmi(f"{TITLE} action=0") +
-            DOWN * 5 + PRESS + hmi(f"description app={APP} available=1") +
+            DOWN + PRESS + hmi(f"description app={APP} available=1") +
             f"test ! -e {EXECUTABLE} && $BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n"
             "#screenshot\n" + PRESS + hmi("description page=2/2") + "#screenshot\n" +
             "lab_hardkey_press BACK\n#sleep 3\n" + UP * 5 + PRESS + operation("check") +
-            DOWN * 2 + PRESS + operation("install") + f'test "$({EXECUTABLE})" = 1.0.0\n#screenshot\n')
+            # Offered: Install, Check for updates, Release notes, Description.
+            UP * 5 + PRESS + operation("install") + f'test "$({EXECUTABLE})" = 1.0.0\n#screenshot\n')
 
 
 def update_and_delete(channel="releases/latest/download"):
     feed = f"/export/{REPO}/{channel}"
     return (f'test "$(cat {SOURCE}/REPO)" = {REPO} && test "$({EXECUTABLE})" = 1.0.0\n' +
             DOWN + PRESS + hmi(f"{TITLE} action=0") + PRESS + operation("check") +
-            DOWN + PRESS + hmi("notes version=1.1.0 available=1") + "#screenshot\n" +
-            "lab_hardkey_press BACK\n#sleep 3\n" + UP * 2 + DOWN * 3 +
+            # Newer release: Update, Check for updates, Release notes, Description, Delete, Delete app data.
+            UP * 6 + DOWN * 2 + PRESS + hmi("notes version=1.1.0 available=1") + "#screenshot\n" +
+            "lab_hardkey_press BACK\n#sleep 3\n" + UP * 6 +
             f"$BB cp {feed}/bin--reader /tmp/good-reader && $BB cp {feed}/RELEASE_NOTES.txt {feed}/bin--reader\n" +
             PRESS + operation("update", 5) + f'test "$({EXECUTABLE})" = 1.0.0\n' +
             f"$BB cp /tmp/good-reader {feed}/bin--reader\n" + PRESS + operation("update") +
             f'test "$({EXECUTABLE})" = 1.1.0\n#screenshot\n' +
-            '"$w" off && test ! -e /sys/class/net/minihome\n' + DOWN + PRESS + operation("delete") +
+            # Up to date with a kept slot: Check, Release notes, Description, Restore version, Delete, Delete app data.
+            '"$w" off && test ! -e /sys/class/net/minihome\n' + UP * 6 + DOWN * 4 + PRESS + operation("delete") +
             f"test ! -e /opt/entry-store-apps/{APP} && test -s {SOURCE}/KEY.pem\n#screenshot\n" +
-            DOWN + PRESS + hmi(f"description app={APP} available=1") +
+            # Removed, 1.1.0 still offered: Install, Check for updates, Release notes, Description, Delete app data.
+            UP * 6 + DOWN * 3 + PRESS + hmi(f"description app={APP} available=1") +
             f"$BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n")
 
 

@@ -20,10 +20,10 @@ w=/opt/mini-extensions/wifi.sh; for i in $($BB seq 1 10); do "$w" scan && grep -
 "$w" connect 53746f72654c6162 </export/psk || { cat /run/mini-extensions/message; false; }
 test -s /run/mini-extensions/lease && test "$(cat /run/mini-extensions/store-gateway)" = 192.0.2.1
 test "$(cat /run/mini-extensions/store-dns)" = 198.51.100.10
-if "$w" internet; then false; else grep -q "nicht erreichbar" /run/mini-extensions/message; fi
+if "$w" internet; then false; else grep -q "^@wifi_github_failed$" /run/mini-extensions/message; fi
 mount --bind /export/lab.crt /opt/mini-extensions/store-ca.pem
 ip route show proto 242
-"$w" internet && grep -q 'Heim-WLAN erreichbar' /run/mini-extensions/message
+"$w" internet && grep -q '^@wifi_github_ok$' /run/mini-extensions/message
 "$w" off && test ! -e /sys/class/net/minihome && test ! -e /run/mini-extensions/store-source
 "$w" connect 53746f72654c6162 </dev/null && test -s /run/mini-extensions/lease
 "$w" off && ip route show default >/tmp/store-default-after && cmp /tmp/store-default-before /tmp/store-default-after && ! ip rule show | grep -q '^22182:'

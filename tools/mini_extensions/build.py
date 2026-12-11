@@ -14,6 +14,8 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 NAME = 'MiniExtensions'
+sys.path.insert(0, str(HERE))
+import store_texts  # noqa: E402
 
 
 def layout(package, generated, *, store_access=False):
@@ -22,7 +24,7 @@ def layout(package, generated, *, store_access=False):
     # hmimycarselectionsettings.pba contains the unconditional list item/focus 3782.
     app = ET.SubElement(root, 'pluginApp', applicationType='Custom', applicationWeight='202',
                         entryButtonFocusID='32750', insertStateID='600', insertAfterFocusID='3782',
-                        text='MINI Erweiterungen')
+                        text='MINI Extensions')
     sub = ET.SubElement
     sub(sub(app, 'entryButton', action='2', id='1', model='3', imageModel='4'), 'properties')
     actions = sub(app, 'actions')
@@ -36,7 +38,7 @@ def layout(package, generated, *, store_access=False):
             return
         texts[mid] = value
         sub(sub(models, 'textIdModel', id=str(mid), textId=str(mid)), 'synonyms')
-    label_model(3, 'MINI Erweiterungen')
+    label_model(3, 'MINI Extensions')
     sub(models, 'imageIdModel', id='4', imageId='55001')
     def state(sid, mid, title):
         label_model(mid, title)
@@ -50,7 +52,9 @@ def layout(package, generated, *, store_access=False):
     register(2)
     serial = 2000
     dynamic = set()
-    def component(parent, tag, model, label=None, action=None):
+    # label None: a raDataModel for data such as an SSID. label '': a textIdModel whose text ID menu.cpp
+    # sets, so the HMI shows the message in the iDrive language (store_texts.py).
+    def component(parent, tag, model, label=None, action=None, cid=None):
         nonlocal serial
         if label is None:
             if model not in dynamic:
@@ -59,58 +63,60 @@ def layout(package, generated, *, store_access=False):
                 dynamic.add(model)
         else:
             label_model(model, label)
-        attrs = {'id':str(serial), 'model':str(model)}
-        serial += 1
+        attrs = {'id':str(cid if cid is not None else serial), 'model':str(model)}
+        if cid is None:
+            serial += 1
         if action is not None:
             register(action)
             attrs['action'] = str(7000+action)
         return sub(parent, tag, attrs)
-    home = state(10, 3, 'MINI Erweiterungen')
-    component(home,'button',101,'Heim-WLAN',20)
-    wifi = state(11,101,'Heim-WLAN')
-    component(wifi,'label',40)
+    home = state(10, 3, 'MINI Extensions')
+    component(home,'button',101,'Home Wi-Fi',20)
+    wifi = state(11,101,'Home Wi-Fi')
+    component(wifi,'label',40,'')
     component(wifi,'label',41)
-    component(wifi,'button',102,'Netze suchen',21)
-    component(wifi,'button',103,'Status aktualisieren',22)
-    component(wifi,'button',104,'Heim-WLAN deaktivieren',23)
-    component(wifi,'button',540,'Gespeicherte WLANs',300)
+    component(wifi,'button',102,'Search networks',21)
+    component(wifi,'button',103,'Refresh status',22)
+    component(wifi,'button',104,'Turn off home Wi-Fi',23)
+    component(wifi,'button',540,'Saved networks',300)
     if store_access:
-        component(wifi,'button',554,'Internetzugriff',313)
-        access = state(73,554,'Internetzugriff')
-        for model, label, title, action in [(555,556,'Nur GitHub (Store und Apps)',314),
-                                           (557,558,'Freier Internetzugriff',315)]:
+        component(wifi,'button',554,'Internet access',313)
+        access = state(73,554,'Internet access')
+        for model, label, title, action in [(555,556,'GitHub only (Store and apps)',314),
+                                           (557,558,'Full internet access',315)]:
             label_model(label,title)
             component(access,'checkbox',model,action=action).set('textModel',str(label))
-        component(access,'label',40)
-    saved = state(70,540,'Gespeicherte WLANs')
-    component(saved,'label',541)
+        component(access,'label',40,'')
+    saved = state(70,540,'Saved networks')
+    component(saved,'label',541,'')
+    # Fixed component IDs 2200-2217: menu.cpp hides empty list rows and paging on short lists.
     for i in range(6):
-        component(saved,'button',542+i,action=301+i)
-    component(saved,'button',106,'Weitere Netze',307)
-    profile = state(71,548,'Gespeichertes WLAN')
+        component(saved,'button',542+i,action=301+i,cid=2210+i)
+    component(saved,'button',106,'More networks',307,cid=2216)
+    profile = state(71,548,'Saved network')
     component(profile,'label',549)
-    component(profile,'button',116,'Verbinden',308)
-    component(profile,'button',550,action=309)
-    component(profile,'button',551,'WLAN löschen',310)
-    component(profile,'label',40)
-    confirm = state(72,551,'WLAN löschen')
+    component(profile,'button',116,'Connect',308)
+    component(profile,'button',550,'',309)
+    component(profile,'button',551,'Delete network',310)
+    component(profile,'label',40,'')
+    confirm = state(72,551,'Delete network')
     component(confirm,'label',549)
-    component(confirm,'button',552,'Abbrechen',311)
-    component(confirm,'button',553,'WLAN endgültig löschen',312)
-    nets = state(12,105,'Gefundene WLANs')
-    component(nets,'label',42)
+    component(confirm,'button',552,'Cancel',311)
+    component(confirm,'button',553,'Delete network permanently',312)
+    nets = state(12,105,'Networks found')
+    component(nets,'label',42,'')
     for i in range(6):
-        component(nets,'button',50+i,action=30+i)
-    component(nets,'button',106,'Weitere Netze',36)
-    detail = state(13,107,'WLAN verbinden')
+        component(nets,'button',50+i,action=30+i,cid=2200+i)
+    component(nets,'button',106,'More networks',36,cid=2206)
+    detail = state(13,107,'Connect to network')
     component(detail,'label',43)
-    component(detail,'button',108,'Verbinden',24)
-    component(detail,'button',109,'Passwort eingeben',25)
-    component(detail,'button',45,action=28)
+    component(detail,'button',108,'Connect',24)
+    component(detail,'button',109,'Enter password',25)
+    component(detail,'button',45,'',28)
     component(detail,'label',46)
-    component(detail,'label',40)
+    component(detail,'label',40,'')
     sub(events, 'focusEvent', id='6014', target='14')
-    pwd = sub(states, 'inputHmiState', id='14', text='Passwort eingeben', textModel='109', inputType='8')
+    pwd = sub(states, 'inputHmiState', id='14', text='Enter password', textModel='109', inputType='8')
     sub(models, 'raDataModel', id='44')
     # EntryEvo input type 8 is the alphanumeric password speller (7 is PIN).
     sub(sub(pwd, 'components'), 'input', id='2099', textModel='109', resultModel='44',
@@ -120,7 +126,7 @@ def layout(package, generated, *, store_access=False):
     ET.indent(root)
     ET.ElementTree(root).write(package / f'{NAME}.xml', encoding='utf-8', xml_declaration=True)
     with zipfile.ZipFile(package / f'{NAME}_ALL_Texts.zip','w') as db:
-        for locale in ('de','en-UK','en-US','fr-FR','fr-CA','es-ES','es-US','it','pt','ru','pl','nl','sv','tr','zh-CN','ja','ko'):
+        for locale in store_texts.LOCALES:
             db.writestr(locale+'.txt',f'100000={locale}\n'+''.join(f'{i}={text}\n' for i,text in sorted(texts.items())))
     generated.write_text(''.join(f'    addAction(app, {a if a == 2 else 7000+a}, action<{a}>);\n' for a in sorted(registered)))
 
@@ -168,6 +174,9 @@ def build(emulator, out, *, extend_layout=None, extra_sources=()):
         layout(pkg,t/'actions.inc',store_access=extend_layout is not None)
         if extend_layout:
             extend_layout(pkg, t/'actions.inc')
+        # Every builder writes English; translate each locale file into its display language.
+        store_texts.localize(pkg/f'{NAME}_ALL_Texts.zip')
+        (t/'store_texts.h').write_text(store_texts.header(), encoding='utf-8')
         cc,*flags=arm_compiler()
         cxx=os.environ.get('ARM_CXX',str(cc).removesuffix('gcc')+'g++')
         crypto=next(k for k in entries if k.endswith('/libcrypto.so.1.0.0') and 'blob' in entries[k])

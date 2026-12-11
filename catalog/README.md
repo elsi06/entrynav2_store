@@ -55,7 +55,7 @@ If a published version must not be installed, list it in the entry's optional `w
 Use numeric `major.minor.patch` versions, each listed once, up to 64 per app. Once the maintainer publishes the next signed catalog, each **Check for updates** on a head unit first refreshes the catalog. The Store then behaves as follows:
 
 - It does not offer a withdrawn version. The app screen shows “Release withdrawn”, and **Install** and **Update** stay unavailable for it.
-- If the installed version is withdrawn and nothing newer is available, it shows “Withdrawn: use Previous version” The driver can return to the version kept before the last update.
+- If the installed version is withdrawn and nothing newer is available, it shows “Withdrawn: restore the previous version”. **Restore previous version** returns to the version kept before the last update.
 - A head unit without a connection applies the catalog it saved last.
 
 The channel branch serves only its newest package, so withdrawing that version leaves nothing to install until the publisher releases a fixed, higher version. Withdrawal applies only to apps listed here, and only to the repository listed for that ID. Only format 2 carries it. Stores that read format 1 ignore it.

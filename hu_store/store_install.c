@@ -17,6 +17,8 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "version_order.h"
+
 #ifndef STORE_FS_ROOT
 #define STORE_FS_ROOT ""
 #endif
@@ -52,14 +54,6 @@ static int part(const char *s, size_t n) {
             return 0;
     return 1;
 }
-static int number(const char *s, size_t n) {
-    if (!n)
-        return 0;
-    for (size_t i = 0; i < n; i++)
-        if (s[i] < '0' || s[i] > '9')
-            return 0;
-    return 1;
-}
 static int valid_version(const char *s) {
     if (!*s || strlen(s) > 80)
         return 0;
@@ -79,43 +73,11 @@ static int valid_version(const char *s) {
             while (isalnum((unsigned char)*s) || *s == '-')
                 s++;
             size_t n = s - p;
-            if (!n || (!group && n > 1 && *p == '0' && number(p, n)))
+            if (!n || (!group && n > 1 && *p == '0' && version_numeric(p, n)))
                 return 0;
         } while (*s == '.');
     }
     return !*s;
-}
-static int token_cmp(const char *a, size_t n, const char *b, size_t m) {
-    int an = number(a, n), bn = number(b, m);
-    if (an != bn)
-        return an ? -1 : 1;
-    if (an && n != m)
-        return n > m ? 1 : -1;
-    int c = memcmp(a, b, n < m ? n : m);
-    return c ? c : n > m ? 1 : n < m ? -1 : 0;
-}
-static int compare(const char *a, const char *b) {
-    for (int i = 0; i < 3; i++) {
-        size_t n = strspn(a, "0123456789"), m = strspn(b, "0123456789");
-        int c = token_cmp(a, n, b, m);
-        if (c)
-            return c;
-        a += n + (i < 2);
-        b += m + (i < 2);
-    }
-    if (*a != '-' || *b != '-')
-        return (*b == '-') - (*a == '-');
-    do {
-        ++a;
-        ++b;
-        size_t n = strcspn(a, ".+"), m = strcspn(b, ".+");
-        int c = token_cmp(a, n, b, m);
-        if (c)
-            return c;
-        a += n;
-        b += m;
-    } while (*a == '.' && *b == '.');
-    return (*a == '.') - (*b == '.');
 }
 static int directory(const char *p) {
     struct stat st;
@@ -493,7 +455,7 @@ int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[1], "compare")) {
         if (!valid_version(argv[2]) || !valid_version(argv[3]))
             return FAIL;
-        return compare(argv[2], argv[3]) > 0 ? 0 : NOT_NEWER;
+        return version_compare(argv[2], argv[3]) > 0 ? 0 : NOT_NEWER;
     }
     if (argc != 4 && argc != 6)
         return FAIL;
@@ -567,7 +529,7 @@ int main(int argc, char **argv) {
     if (!del && !back) {
         if (!valid_version(argv[4]))
             return FAIL;
-        if (update && compare(argv[4], current) <= 0)
+        if (update && version_compare(argv[4], current) <= 0)
             return NOT_NEWER;
     }
     const char *version = argc == 6 ? argv[4] : NULL;

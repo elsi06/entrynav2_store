@@ -28,12 +28,16 @@ def logged(path, text, seconds=45):
     return wait_for(f"$BB grep -aFq {shlex.quote(text)} {path}", seconds)
 
 
-def settings(version):
+def open_apps():
     return ("lab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n" + DOWN * 3 +
             logged(DLT, "Preview for entryPoint of app 'MiniExtensions'") +
             "for attempt in 1 2 3; do lab_knob_press; for i in $(seq 1 9); do "
             "grep -aq 'recording state 10 for app' /run/dlt-receive.log && break 2; sleep 1; done; done\n" +
-            logged(DLT, "recording state 10 for app") + "#sleep 2\n" + DOWN * 2 +
+            logged(DLT, "recording state 10 for app") + "#sleep 2\n")
+
+
+def settings(version):
+    return (open_apps() + DOWN * 4 +
             PRESS + logged(HMI, f"EntryStore settings version={version}") + "#sleep 2\n#screenshot\n")
 
 
@@ -46,7 +50,8 @@ def version_of(package):
 
 def read_notes(package, version):
     has_notes = (package / "RELEASE_NOTES.txt").is_file()
-    script = (DOWN + PRESS +
+    # After the check: Update store, Check for updates, Release notes.
+    script = (UP * 5 + DOWN * 2 + PRESS +
               logged(HMI, f"EntryStore notes version={version} available={int(has_notes)}") +
               logged(DLT, "recording state 96 for app") + "#sleep 3\n#screenshot\n")
     if has_notes:
@@ -56,7 +61,7 @@ def read_notes(package, version):
     else:
         script += 'test "$($BB cat /run/entry-store-notes)" = ' + version + "\n"
     return (script + f"test ! -e {STORE}/pending\n" +
-            "lab_hardkey_press BACK\n#sleep 4\n" + UP * 2)
+            "lab_hardkey_press BACK\n#sleep 4\n" + UP * 5)
 
 
 def boot(product_vm, disk, destination, setup, version, package=None, outcome=None, attempted=None):
@@ -79,7 +84,8 @@ def boot(product_vm, disk, destination, setup, version, package=None, outcome=No
         script += settings(version)
         if package:
             candidate = version_of(package)
-            script += (DOWN + PRESS + logged(HMI, "EntryStore check result=0", 110) +
+            # Without a known release only Check for updates is shown, and it has the focus.
+            script += (PRESS + logged(HMI, "EntryStore check result=0", 110) +
                        f'test "$($BB cat /run/entry-store-available)" = {candidate}\n' +
                        "#sleep 2\n#screenshot\n" + read_notes(package, candidate) +
                        PRESS + logged(DLT, "recording state 3750 for app") + DOWN + PRESS + logged(HMI, "EntryStore update requested") +

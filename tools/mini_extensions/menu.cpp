@@ -1,5 +1,6 @@
 // Native front end for the offline home-Wi-Fi helper on EntryEvo.
 #include "bmw_framework.hpp"
+#include "store_texts.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -80,6 +81,35 @@ void model(unsigned id, const char *value) {
     instance->updateModel(id, bmw::BasicString<unsigned short>(text));
 }
 
+// Fixed list component IDs from build.py.
+const unsigned NetworkRows = 2200, NetworkMore = 2206, SavedRows = 2210, SavedMore = 2216;
+// Last visibility sent per list control, sent again once a re-entered list settled.
+bool shown[2][7];
+void show(unsigned component, bool visible) {
+    const bool saved = component >= SavedRows;
+    shown[saved][component - (saved ? SavedRows : NetworkRows)] = visible;
+    instance->setProperty(component, 3, bmw::Parcel(visible));
+}
+AppRunnable settle;
+bool settling;
+void settled(void *) {
+    settling = false;
+    if (!active)
+        return;
+    for (unsigned i = 0; i < 7; ++i) {
+        instance->setProperty(NetworkRows + i, 3, bmw::Parcel(shown[0][i]));
+        instance->setProperty(SavedRows + i, 3, bmw::Parcel(shown[1][i]));
+    }
+}
+// Entering a state again restores what it showed when the driver left it.
+void enterList(unsigned event) {
+    instance->triggerEvent(event);
+    if (!settling) {
+        settling = true;
+        postRunnable(instance, settle, 600);
+    }
+}
+
 bool busy() {
     if (!child)
         return false;
@@ -141,21 +171,52 @@ bool line(const char *path, char *buf, size_t size) {
     return ok;
 }
 
-void status(const char *note = nullptr) {
+using namespace storetext;
+// Fixed texts go to textIdModel rows, which the HMI shows in the iDrive language (store_texts.h).
+void textId(unsigned id, unsigned text) {
+    instance->updateModel(id, bmw::TextID(text));
+}
+
+// A signed Store update replaces only the plugin slot, so head units that installed Store 0.2.4 or
+// older keep that wifi.sh, which reports these German texts instead of @key.
+unsigned legacyMessage(const char *text) {
+    static const struct {
+        const char *text;
+        unsigned id;
+    } known[] = {
+        {"Heim-WLAN deaktiviert", T_WIFI_DISABLED},
+        {"WLAN-Suche fehlgeschlagen", T_WIFI_SCAN_FAILED},
+        {"Suche abgeschlossen", T_WIFI_SCAN_DONE},
+        {"Internetzugriff gespeichert", T_WIFI_ACCESS_SAVED},
+        {"Internetzugriff konnte nicht gesetzt werden", T_WIFI_ACCESS_FAILED},
+        {"GitHub über Heim-WLAN erreichbar", T_WIFI_GITHUB_OK},
+        {"GitHub über Heim-WLAN nicht erreichbar", T_WIFI_GITHUB_FAILED},
+        {"Automatisch verbinden: ein", T_WIFI_AUTO_ON},
+        {"Automatisch verbinden: aus", T_WIFI_AUTO_OFF},
+        {"WLAN gelöscht", T_WIFI_DELETED},
+        {"WLAN-Schlüssel erforderlich", T_WIFI_KEY_REQUIRED},
+        {"Anmeldung fehlgeschlagen. Schlüssel oder Empfang prüfen.", T_WIFI_LOGIN_FAILED},
+        {"WLAN verbunden, DHCP fehlgeschlagen", T_WIFI_DHCP_FAILED},
+        {"Keine DHCP-Adresse", T_WIFI_NO_DHCP},
+        {"Verbunden", T_WIFI_CONNECTED},
+    };
+    for (const auto &entry : known)
+        if (!strcmp(entry.text, text))
+            return entry.id;
+    return 0;
+}
+
+void status(unsigned note = 0) {
     char text[160] = {};
-    if (note)
-        model(40, note);
-    else if (child)
-        model(40, "Bitte warten …");
-    else if (line("/run/mini-extensions/message", text, sizeof(text)))
-        model(40, text);
-    else
-        model(40, "Heim-WLAN bereit");
+    unsigned shown = note;
+    // wifi.sh names its last result as @key.
+    if (!shown && child)
+        shown = T_WIFI_WAIT;
+    if (!shown && line("/run/mini-extensions/message", text, sizeof(text)))
+        shown = text[0] == '@' ? lookup(text) : legacyMessage(text);
+    textId(40, shown ? shown : T_WIFI_READY);
     char ip[32] = {};
-    if (line("/run/mini-extensions/lease", ip, sizeof(ip)))
-        snprintf(text, sizeof(text), "IP: %s", ip);
-    else
-        snprintf(text, sizeof(text), "Keine WLAN-Adresse");
+    snprintf(text, sizeof(text), "IP: %s", line("/run/mini-extensions/lease", ip, sizeof(ip)) ? ip : "\xe2\x80\x93");
     model(41, text);
 }
 
@@ -226,9 +287,12 @@ void list() {
     loadNetworks();
     if (page >= count)
         page = 0;
-    model(42, child ? "Suche läuft …" : count ? "Netz auswählen" : "Keine WPA-PSK-Netze");
-    for (unsigned i = 0; i < 6; ++i)
+    textId(42, child ? T_WIFI_SEARCHING : count ? T_WIFI_SELECT : T_WIFI_NONE_FOUND);
+    for (unsigned i = 0; i < 6; ++i) {
         model(50 + i, page + i < count ? networks[page + i].ssid : "–");
+        show(NetworkRows + i, page + i < count);
+    }
+    show(NetworkMore, count > 6);
 }
 
 bool autoEnabled() {
@@ -239,7 +303,7 @@ bool autoEnabled() {
 
 void showProfile() {
     model(549, profile.name);
-    model(550, autoEnabled() ? "Automatisch verbinden: ein" : "Automatisch verbinden: aus");
+    textId(550, autoEnabled() ? T_WIFI_AUTO_ON : T_WIFI_AUTO_OFF);
 }
 
 bool readProfileName(const char *path, SavedNetwork &entry) {
@@ -276,9 +340,12 @@ void listProfiles() {
         listProfiles();
         return;
     }
-    model(541, count ? "Netz auswählen" : "Keine gespeicherten WLANs");
-    for (unsigned i = 0; i < 6; ++i)
+    textId(541, count ? T_WIFI_SELECT : T_WIFI_NO_SAVED);
+    for (unsigned i = 0; i < 6; ++i) {
         model(542 + i, savedRows[i].hex[0] ? savedRows[i].name : "–");
+        show(SavedRows + i, savedRows[i].hex[0]);
+    }
+    show(SavedMore, count > 6);
 }
 
 void showAccess() {
@@ -310,7 +377,7 @@ void pollWorker(void *) {
 }
 
 void showPassword() {
-    model(45, visiblePassword ? "Passwort verbergen" : "Passwort anzeigen");
+    textId(45, visiblePassword ? T_WIFI_HIDE_PASSWORD : T_WIFI_SHOW_PASSWORD);
     if (visiblePassword && length)
         model(46, password);
     else if (length) {
@@ -346,7 +413,7 @@ void connect(bool saved) {
         if (length < 8 || !PKCS5_PBKDF2_HMAC_SHA1(
                               password, length, reinterpret_cast<const unsigned char *>(selected.ssid),
                               selected.size, 4096, 32, derived)) {
-            status("WLAN-Passwort: 8 bis 63 Bytes erforderlich");
+            status(T_WIFI_PASSWORD_LENGTH);
             return;
         }
         for (size_t i = 0; i < 32; ++i)
@@ -363,7 +430,7 @@ void connect(bool saved) {
     volatile unsigned char *d = derived;
     for (size_t i = 0; i < sizeof(derived); ++i)
         d[i] = 0;
-    status(ok ? "Verbindung wird aufgebaut …" : "Vorgang läuft oder Start fehlgeschlagen");
+    status(ok ? T_WIFI_CONNECTING : T_WIFI_BUSY_OR_FAILED);
 }
 
 // The result action carries the complete UTF-16 string when the driver selects OK.
@@ -394,7 +461,7 @@ bool acceptPassword(void *, const bmw::Parcel &value) {
     }
     visiblePassword = false;
     showPassword();
-    status(length >= 8 ? "Passwort übernommen" : "WLAN-Passwort: 8 bis 63 Bytes erforderlich");
+    status(length >= 8 ? T_WIFI_PASSWORD_SET : T_WIFI_PASSWORD_LENGTH);
     instance->triggerEvent(6013);
     return true;
 }
@@ -408,13 +475,13 @@ void dispatch(int id) {
         char mode[16] = "github";
         line("/var/local/data/mini-extensions/access-mode", mode, sizeof(mode));
         const char *choice = id == 314 ? "github" : "full";
-        status(launch("set-access", !strcmp(mode,choice) ? "off" : choice) ? "Bitte warten …" : "Vorgang läuft");
+        status(launch("set-access", !strcmp(mode,choice) ? "off" : choice) ? T_WIFI_WAIT : T_WIFI_BUSY);
         showAccess();
     } else if (id == 300 || id == 307) {
         editingProfile = false;
         savedPage = id == 300 ? 0 : savedPage + 6;
         if (id == 300)
-            instance->triggerEvent(6070);
+            enterList(6070);
         listProfiles();
     } else if (id >= 301 && id <= 306) {
         if (!savedRows[id - 301].hex[0])
@@ -426,14 +493,14 @@ void dispatch(int id) {
         instance->triggerEvent(6071);
     } else if (id == 308 || id == 309) {
         const char *op = id == 308 ? "connect" : autoEnabled() ? "auto-off" : "auto-on";
-        status(launch(op, profile.hex) ? "Bitte warten …" : "Vorgang läuft");
+        status(launch(op, profile.hex) ? T_WIFI_WAIT : T_WIFI_BUSY);
     } else if (id == 310 || id == 311) {
         instance->triggerEvent(id == 310 ? 6072 : 6071);
     } else if (id == 312) {
         if (launch("forget", profile.hex)) {
             deletingProfile = true;
             editingProfile = false;
-            instance->triggerEvent(6070);
+            enterList(6070);
         }
     } else if (id == 2) {
 #ifdef STORE_EMBEDDED_WIFI
@@ -448,16 +515,16 @@ void dispatch(int id) {
     } else if (id == 21) {
         page = 0;
         launch("scan");
-        instance->triggerEvent(6012);
+        enterList(6012);
         list();
     } else if (id == 806) {
         bool ok = launch("internet");
-        status(ok ? "Prüfung läuft …" : "Vorgang läuft");
+        status(ok ? T_WIFI_CHECKING : T_WIFI_BUSY);
     } else if (id == 22)
         status();
     else if (id == 23) {
         bool ok = launch("off");
-        status(ok ? "WLAN wird getrennt" : "Vorgang läuft");
+        status(ok ? T_WIFI_DISCONNECTING : T_WIFI_BUSY);
     } else if (id == 36) {
         page += 6;
         list();
@@ -477,7 +544,7 @@ void dispatch(int id) {
         visiblePassword = !visiblePassword && length;
         showPassword();
         if (!length)
-            status("Zuerst Passwort eingeben");
+            status(T_WIFI_PASSWORD_FIRST);
     }
 }
 
@@ -488,6 +555,7 @@ template <int id> bool action(void *, const bmw::Parcel &) {
 bool init(bmw::PluginApp *app) {
     active = true;
     makeRunnable(refresh, pollWorker);
+    makeRunnable(settle, settled);
     addAction(app, 7026, acceptPassword);
     addAction(app, 7027, action<27>);
     addStateHandler(app, 13, 1, networkFocus);

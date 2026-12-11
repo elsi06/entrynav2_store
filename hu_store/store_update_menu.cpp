@@ -1,5 +1,7 @@
 #include "bmw_framework.hpp"
+#include "aa_menu.hpp"
 #include "release_notes.hpp"
+#include "version_order.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -14,8 +16,9 @@ namespace {
 bmw::PluginApp *instance;
 evo::app::AppRunnable poll;
 pid_t worker;
-bool staging, openAfterCheck, restarting, restartQueued;
-enum class Change { None, Stage, Restart };
+bool staging, openAfterCheck, restartQueued;
+enum class Change { None, Stage, Restart, RestartApp };
+Change restarting = Change::None;
 Change requested = Change::None;
 void openNotes();
 int lastMessage = 938;
@@ -58,11 +61,80 @@ bool updateReady() {
     return ok;
 }
 
-void redraw() {
-    instance->updateModel(941, bmw::TextID(updateReady() ? 3740 : 931));
+void readVersion(const char *path, char (&version)[40]) {
+    version[0] = 0;
+    FILE *file = fopen(path, "r");
+    if (!file) return;
+    if (!fgets(version, sizeof(version), file)) version[0] = 0;
+    fclose(file);
+    version[strcspn(version, "\r\n")] = 0;
+}
+
+bool updateOffered() {
+    char current[40], available[40];
+    readVersion("/opt/entry-store/current/VERSION", current);
+    readVersion("/run/entry-store-available", available);
+    return updateReady() || (*current && *available && version_compare(available, current) > 0);
+}
+
+// Store settings components, in their order on screen (store_update_layout.py).
+enum : unsigned { ReleaseLabel = 2942, MessageLabel = 2943, UpdateButton = 2944, CheckButton = 2945, NotesButton = 2946 };
+
+const unsigned VisibleProperty = 3;
+// setProperty is a synchronous HMI call. Send a visibility only when it changes, so an action stays
+// short and the driver's next press is not dropped. settled() forgets the cache to send all again.
+struct Shown {
+    unsigned component;
+    signed char visible;
+};
+Shown shown[12];
+void forgetShown() {
+    for (Shown &entry : shown)
+        entry.visible = -1;
+}
+void show(unsigned component, bool visible) {
+    // Slots fill in order, so a component's own slot comes before the first free one.
+    Shown *slot = nullptr;
+    for (Shown &entry : shown) {
+        if (entry.component == component || !entry.component) {
+            slot = &entry;
+            break;
+        }
+    }
+    if (slot && slot->component == component && slot->visible == visible)
+        return;
+    if (slot) {
+        slot->component = component;
+        slot->visible = visible;
+    }
+    instance->setProperty(component, VisibleProperty, bmw::Parcel(visible));
+}
+
+// What the settings screen shows, to tell whether a return to it can show stale controls.
+char drawn[160];
+
+// Returns true when the screen content changed since the last draw.
+bool redraw() {
+    const bool ready = updateReady(), offered = updateOffered();
+    char current[40], available[40];
+    readVersion("/opt/entry-store/current/VERSION", current);
+    readVersion("/run/entry-store-available", available);
+    instance->updateModel(941, bmw::TextID(ready ? 3740 : 931));
     showVersion(943, "Store ", "/opt/entry-store/current/VERSION");
     showVersion(944, "Release ", "/run/entry-store-available");
     instance->updateModel(945, bmw::TextID(lastMessage));
+    // Update store appears once a check found a newer release, Restart iDrive once it is staged.
+    show(UpdateButton, offered);
+    show(CheckButton, true);
+    show(NotesButton, *available);
+    // No gaps for a release or a message the menu does not have yet.
+    show(ReleaseLabel, *available);
+    show(MessageLabel, lastMessage != 938);
+    char now[sizeof(drawn)];
+    snprintf(now, sizeof(now), "%d|%d|%s|%s|%d", ready, offered, current, available, lastMessage);
+    const bool changed = strcmp(now, drawn) != 0;
+    memcpy(drawn, now, sizeof(drawn));
+    return changed;
 }
 
 void finished(void *) {
@@ -74,8 +146,9 @@ void finished(void *) {
     }
     int code = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     worker = 0;
-    if (restarting) {
-        restarting = false;
+    if (restarting != Change::None) {
+        if (restarting == Change::RestartApp) androidAutoRestartStatus(code == 0);
+        restarting = Change::None;
         restartQueued = code == 0;
         lastMessage = restartQueued ? 3744 : 3745;
         redraw();
@@ -104,11 +177,35 @@ bool confirmationFocus(void *, const bmw::Parcel &value) {
     return true;
 }
 
+evo::app::AppRunnable settle;
+bool settling;
+void settled(void *) {
+    settling = false;
+    forgetShown();
+    redraw();
+}
+// Entering a state again restores what it showed when the driver left it. Draw after the change,
+// and send everything again once the HMI settled if the content changed meanwhile.
+// focusMain: opened from the Apps menu. Returning from the confirmation keeps the HMI's focus on the
+// control that opened it; an extra focus event there would delay the driver's next action.
+void enterSettings(bool focusMain) {
+    instance->triggerEvent(6950);
+    const bool changed = redraw();
+    if (focusMain) instance->triggerEvent(updateOffered() ? 6951 : 6952);
+    // The HMI restores what the screen showed when the driver left it. That is only stale when the
+    // content changed meanwhile; a settle pass otherwise slows the next action for nothing.
+    if (changed && !settling) {
+        settling = true;
+        evo::app::postRunnable(instance, settle, 600);
+    }
+}
+
 template <int action> bool handle(void *, const bmw::Parcel &) {
     if (action == 950 || action == 3746) {
+        const bool returnToApp = action == 3746 && requested == Change::RestartApp;
         requested = Change::None;
-        instance->triggerEvent(6950);
-        redraw();
+        if (returnToApp) returnToAppScreen();
+        else enterSettings(action == 950);
         return true;
     }
     if (action == 953 && !worker && access("/run/entry-store-available", R_OK) == 0) {
@@ -116,10 +213,15 @@ template <int action> bool handle(void *, const bmw::Parcel &) {
         return true;
     }
     if (worker || restartQueued) return true;
-    if (action == 951) {
-        const bool restart = updateReady();
-        requested = restart ? Change::Restart : Change::Stage;
-        instance->updateModel(3740, bmw::TextID(restart ? 3740 : 931));
+    if (action == 951 || action == 3772) {
+        const bool appRestart = action == 3772;
+        if (appRestart && !canRestartAndroidAuto()) return true;
+        const bool pending = updateReady();
+        const bool restart = appRestart || pending;
+        requested = appRestart ? Change::RestartApp : restart ? Change::Restart : Change::Stage;
+        instance->updateModel(3740, bmw::TextID(appRestart ? 3770 : restart ? 3740 : 931));
+        instance->updateModel(3760, bmw::TextID(appRestart && !pending ? 3771 : 3760));
+        instance->updateModel(3761, bmw::TextID(appRestart && !pending ? 3763 : 3761));
         instance->updateModel(3762, bmw::TextID(restart ? 3762 : 3763));
         instance->updateModel(3743, bmw::TextID(restart ? 3743 : 3764));
         instance->triggerEvent(3754);
@@ -129,20 +231,26 @@ template <int action> bool handle(void *, const bmw::Parcel &) {
     if (action == 3747) {
         const Change choice = requested;
         requested = Change::None;
-        instance->triggerEvent(6950);
-        if (choice == Change::None || (choice == Change::Restart) != updateReady()) {
-            redraw();
+        const bool appRestart = choice == Change::RestartApp;
+        if (appRestart) returnToAppScreen();
+        else enterSettings(false);
+        // Nothing to do, or the update state changed under the prompt: the screen is drawn already.
+        if (choice == Change::None || (appRestart ? !canRestartAndroidAuto() :
+                                        (choice == Change::Restart) != updateReady()))
             return true;
-        }
-        if (choice == Change::Restart) {
+        if (appRestart || choice == Change::Restart) {
+            // Android Auto also restarts the whole head unit: restarting only the HMI service while
+            // Android Auto runs can leave the display black.
             char path[] = "/bin/systemctl", option[] = "--no-block", reboot[] = "reboot";
             char *args[] = {path, option, reboot, nullptr};
             pid_t pid;
-            if (posix_spawn(&pid, path, nullptr, nullptr, args, environ)) {
+            int error = posix_spawn(&pid, args[0], nullptr, nullptr, args, environ);
+            if (appRestart) androidAutoRestartStatus(error == 0);
+            if (error) {
                 lastMessage = 3745;
             } else {
                 worker = pid;
-                restarting = true;
+                restarting = choice;
                 lastMessage = 3744;
                 evo::app::postRunnable(instance, poll, 400);
             }
@@ -176,10 +284,12 @@ void registerStoreUpdate(bmw::PluginApp *app) {
     registerReleaseNotes(app);
     evo::app::addStateHandler(app, 3750, 1, confirmationFocus);
     evo::app::makeRunnable(poll, finished);
+    evo::app::makeRunnable(settle, settled);
     evo::app::addAction(app, 950, handle<950>);
     evo::app::addAction(app, 951, handle<951>);
     evo::app::addAction(app, 952, handle<952>);
     evo::app::addAction(app, 953, handle<953>);
+    evo::app::addAction(app, 3772, handle<3772>);
     evo::app::addAction(app, 3746, handle<3746>);
     evo::app::addAction(app, 3747, handle<3747>);
 }

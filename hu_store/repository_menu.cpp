@@ -1,5 +1,6 @@
 #include "bmw_framework.hpp"
 #include "aa_menu.hpp"
+#include "store_texts.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -32,12 +33,42 @@ const char *operation;
 char input[141], fingerprint[65];
 bool previewReady, reviewed;
 
-void text(unsigned model, const char *value) {
-    unsigned short data[160] = {};
-    for (size_t i = 0; i < 159 && value[i]; ++i)
-        data[i] = static_cast<unsigned char>(value[i]);
-    instance->updateModel(model, bmw::BasicString<unsigned short>(data));
+// Fixed component IDs from repository_layout.py.
+const unsigned RepositoryRows = 10900, RepositoryNext = 10904, CatalogRows = 10910, CatalogNext = 10914;
+// Last visibility sent per list control, sent again once a re-entered list settled.
+bool shown[2][pageSize + 1];
+void show(unsigned component, bool visible) {
+    const bool catalogList = component >= CatalogRows;
+    shown[catalogList][component - (catalogList ? CatalogRows : RepositoryRows)] = visible;
+    instance->setProperty(component, 3, bmw::Parcel(visible));
 }
+evo::app::AppRunnable settle;
+bool settling;
+void settled(void *) {
+    settling = false;
+    for (unsigned i = 0; i <= pageSize; ++i) {
+        instance->setProperty(RepositoryRows + i, 3, bmw::Parcel(shown[0][i]));
+        instance->setProperty(CatalogRows + i, 3, bmw::Parcel(shown[1][i]));
+    }
+}
+// Entering a state again restores what it showed when the driver left it.
+void enter(unsigned event) {
+    instance->triggerEvent(event);
+    if (!settling) {
+        settling = true;
+        evo::app::postRunnable(instance, settle, 600);
+    }
+}
+
+using namespace storetext;
+void text(unsigned model, const char *value) {
+    updateText(instance, model, value);
+}
+// Fixed messages go to textIdModel rows, which the HMI shows in the iDrive language.
+void textId(unsigned model, unsigned id) {
+    instance->updateModel(model, bmw::TextID(id));
+}
+const unsigned Empty = 938;  // empty text (store_update_layout.py)
 
 template <size_t size>
 bool readField(const char *dir, const char *field, char (&out)[size]) {
@@ -59,7 +90,7 @@ bool readField(const char *dir, const char *field, char (&out)[size]) {
     return true;
 }
 
-void listing(const char *message = nullptr) {
+void listing(unsigned message = 0) {
     struct dirent **list = nullptr;
     int count = scandir(sourceDir, &list, nullptr, alphasort);
     unsigned found = 0;
@@ -81,11 +112,12 @@ void listing(const char *message = nullptr) {
     }
     free(list);
     more = found > (page + 1) * pageSize;
-    char status[96];
-    snprintf(status, sizeof(status), "Saved repositories: %u", found);
-    text(1110, message ? message : status);
-    for (unsigned i = 0; i < pageSize; ++i)
+    textId(1110, message ? message : found ? T_REPOS_SELECT : T_REPOS_NONE);
+    for (unsigned i = 0; i < pageSize; ++i) {
         text(1120 + i, rows[i].id[0] ? rows[i].name : "");
+        show(RepositoryRows + i, rows[i].id[0]);
+    }
+    show(RepositoryNext, found > pageSize);
 }
 
 bool added(const Source &entry, Source *saved = nullptr) {
@@ -102,7 +134,7 @@ bool added(const Source &entry, Source *saved = nullptr) {
 
 // Rows were verified against the Store key when the catalog was saved.
 // Enrollment verifies the signed catalog again before it trusts a key.
-void catalogListing(const char *message = nullptr) {
+void catalogListing(unsigned message = 0) {
     unsigned found = 0;
     memset(catalogRows, 0, sizeof(catalogRows));
     FILE *f = fopen(catalogFile, "r");
@@ -126,37 +158,35 @@ void catalogListing(const char *message = nullptr) {
     if (f)
         fclose(f);
     catalogMore = found > (catalogPage + 1) * pageSize;
-    char status[96];
-    if (!f)
-        snprintf(status, sizeof(status), "No catalog yet. Select Refresh catalog.");
-    else
-        snprintf(status, sizeof(status), "Apps in catalog: %u (page %u)", found, catalogPage + 1);
-    text(1140, message ? message : status);
+    textId(1140, message ? message : !f ? T_CATALOG_NONE : found ? T_CATALOG_SELECT : T_CATALOG_EMPTY);
     for (unsigned i = 0; i < pageSize; ++i) {
         char label[64] = {};
         if (catalogRows[i].id[0])
-            snprintf(label, sizeof(label), "%s%s", catalogRows[i].name, added(catalogRows[i]) ? " (added)" : "");
+            snprintf(label, sizeof(label), "%s%s", catalogRows[i].name, added(catalogRows[i]) ? " \xe2\x9c\x93" : "");
         text(1141 + i, label);
+        show(CatalogRows + i, catalogRows[i].id[0]);
     }
+    show(CatalogNext, found > pageSize);
 }
 
-void editor(const char *message = nullptr) {
+void editor(unsigned message = 0) {
     // Keep the latest characters visible as the owner/repository grows.
     size_t len = strlen(input);
     char tail[32];
     snprintf(tail, sizeof(tail), "...%s", len > 24 ? input + len - 24 : input);
-    text(1111, message ? message : len > 24 ? tail : len ? input : "Enter owner/repository");
+    textId(1112, message ? message : T_REPO_ENTER);
+    text(1111, len > 24 ? tail : input);
 }
 
-const char *failure(int code) {
+unsigned failure(int code) {
     switch (code) {
-    case 4: return "Download failed. Check Wi-Fi.";
-    case 5: return "Invalid repository or publisher key";
-    case 6: return "Repository storage unavailable";
-    case 7: return "App or repository already registered";
-    case 8: return "Saved catalog is newer";
-    case 9: return "Publisher key differs from catalog";
-    default: return "Repository operation failed";
+    case 4: return T_STATUS_DOWNLOAD_FAILED;
+    case 5: return T_REPO_INVALID;
+    case 6: return T_REPO_STORAGE;
+    case 7: return T_REPO_REGISTERED;
+    case 8: return T_CATALOG_NEWER;
+    case 9: return T_CATALOG_KEY_DIFFERS;
+    default: return T_REPO_FAILED;
     }
 }
 
@@ -172,8 +202,8 @@ void finished(void *) {
     fprintf(stderr, "EntryStore repository operation=%s result=%d\n", operation, code);
     if (!strcmp(operation, "catalog-refresh")) {
         catalogPage = 0;
-        catalogListing(code ? (code == 4 ? "Catalog download failed. Check Wi-Fi." :
-                               code == 5 ? "Catalog verification failed" : failure(code)) : nullptr);
+        catalogListing(code ? (code == 4 ? T_CATALOG_DOWNLOAD_FAILED :
+                               code == 5 ? T_CATALOG_INVALID : failure(code)) : 0);
     } else if (!strcmp(operation, "catalog-add")) {
         Source entry = {}, saved = {};
         snprintf(entry.id, sizeof(entry.id), "%s", adding);
@@ -193,6 +223,7 @@ void finished(void *) {
         instance->triggerEvent(9002);
         text(1130, preview.name);
         text(1131, preview.repo);
+        textId(1137, Empty);
         reviewed = false;
         for (unsigned i = 0; i < 4; ++i) {
             char part[17];
@@ -202,12 +233,12 @@ void finished(void *) {
 
     } else if (code) {
         previewReady = false;
-        text(1131, failure(code));
+        textId(1137, failure(code));
     } else {
         previewReady = false;
         page = 0;
-        instance->triggerEvent(9000);
-        listing("Repository added");
+        enter(9000);
+        listing(T_REPO_ADDED);
     }
 }
 
@@ -235,10 +266,10 @@ bool action(void *, const bmw::Parcel &) {
         previewReady = false;
         catalogPage = 0;
         if (id == 5120)
-            instance->triggerEvent(9004);
+            enter(9004);
         bool saved = access(catalogFile, R_OK) == 0;
         if (id == 5126 || !saved)
-            catalogListing(start("catalog-refresh", nullptr) ? "Refreshing catalog..." : "Could not start refresh");
+            catalogListing(start("catalog-refresh", nullptr) ? T_CATALOG_REFRESHING : T_CATALOG_REFRESH_FAILED);
         else
             catalogListing();
         fprintf(stderr, "EntryStore catalog opened\n");
@@ -253,19 +284,17 @@ bool action(void *, const bmw::Parcel &) {
             if (!strcasecmp(saved.repo, entry.repo))
                 openRepositoryApp(saved.id, saved.name, saved.repo);
             else
-                catalogListing("App ID used by another repository");
+                catalogListing(T_CATALOG_ID_TAKEN);
         } else {
             previewReady = false;
             snprintf(adding, sizeof(adding), "%s", entry.id);
-            char message[96];
-            snprintf(message, sizeof(message), "Adding %s...", entry.name);
-            catalogListing(start("catalog-add", adding) ? message : "Could not start app manager");
+            catalogListing(start("catalog-add", adding) ? T_CATALOG_ADDING : T_STATUS_CANNOT_START);
             fprintf(stderr, "EntryStore catalog add=%s\n", entry.id);
         }
     } else if (id == 5100 || id == 5105) {
         previewReady = false;
         page = 0;
-        instance->triggerEvent(9000);
+        enter(9000);
         listing();
         fprintf(stderr, "EntryStore repositories opened\n");
     } else if (id == 5101) {
@@ -275,12 +304,12 @@ bool action(void *, const bmw::Parcel &) {
         editor();
     } else if (id == 5102) {
         previewReady = false;
-        editor(start("discover") ? "Looking up repository..." : "Could not start lookup");
+        editor(start("discover") ? T_REPO_LOOKING_UP : T_REPO_LOOKUP_FAILED);
     } else if ((id == 5106 || id == 5107) && previewReady) {
         reviewed = id == 5106;
         instance->triggerEvent(reviewed ? 9003 : 9002);
     } else if (id == 5104 && previewReady && reviewed) {
-        text(1131, start("trust") ? "Saving repository..." : "Could not save repository");
+        textId(1137, start("trust") ? T_REPO_SAVING : T_REPO_SAVE_FAILED);
     } else if (id == 5114) {
         page = more ? page + 1 : 0;
         listing();
@@ -309,5 +338,6 @@ void registerRepositories(bmw::PluginApp *app) {
     using evo::app::addAction;
     instance = app;
     evo::app::makeRunnable(poll, finished);
+    evo::app::makeRunnable(settle, settled);
 #include "repository_actions.inc"
 }

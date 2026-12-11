@@ -1,0 +1,7 @@
+Sprache wie im iDrive: Der Store zeigt seine Menüs jetzt in der Sprache, die im iDrive eingestellt ist. Deutsch und Englisch sind vollständig übersetzt, weitere Sprachen zeigen vorerst Englisch. Bisher waren die Menüs eine Mischung aus Deutsch und Englisch.
+
+App-Seiten zeigen oben den Zustand, zum Beispiel Installiert, Update verfügbar oder Bereit zur Installation, und darunter die Versionen, etwa 1.0.0 → 1.1.0. Die Schaltfläche zum Zurückgehen heißt jetzt Vorherige Version wiederherstellen.
+
+Im App-Katalog sind bereits hinzugefügte Apps mit einem Haken markiert. Umlaute und andere Sonderzeichen in App-Namen werden korrekt angezeigt.
+
+Nur bei geparktem Fahrzeug und mit gesicherter Stromversorgung aktualisieren oder neu starten. Ein Update kann fehlschlagen und iDrive dauerhaft außer Betrieb setzen. Nutzung auf eigenes Risiko.

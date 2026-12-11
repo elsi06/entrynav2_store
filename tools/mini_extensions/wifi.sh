@@ -25,6 +25,7 @@ valid_key() {
 }
 profile_exists() { [ -f "$profiles/$1" ] && [ ! -L "$profiles/$1" ]; }
 cli() { "$bin/wpa_cli" -p "$run/ctrl" -i "$iface" "$@"; }
+# The menu shows @key as that runtime text of texts.tsv, in the iDrive language.
 message() { printf '%s\n' "$1" > "$run/msg.new"; mv "$run/msg.new" "$run/message"; }
 stop_dhcp() {
     if [ -f "$run/dhcp.pid" ]; then
@@ -70,27 +71,27 @@ case "${1:-}" in
     lease)
         # udhcpc calls the dedicated hook below with interface/ip/subnet in its environment.
         exit 2;;
-    off) : > "$run/paused"; off; message 'Heim-WLAN deaktiviert';;
+    off) : > "$run/paused"; off; message @wifi_disabled;;
     scan)
         start
         answer=$(cli scan)
-        case "$answer" in OK|FAIL-BUSY) ;; *) message 'WLAN-Suche fehlgeschlagen'; exit 1;; esac
+        case "$answer" in OK|FAIL-BUSY) ;; *) message @wifi_scan_failed; exit 1;; esac
         sleep 4
         cli scan_results > "$run/scan.new"
         mv "$run/scan.new" "$run/scan"
-        message 'Suche abgeschlossen';;
+        message @wifi_scan_done;;
     set-access)
         if "$helpers/access.sh" set-access "$2"; then
-            message 'Internetzugriff gespeichert'
+            message @wifi_access_saved
         else
-            message 'Internetzugriff konnte nicht gesetzt werden'
+            message @wifi_access_failed
             exit 1
         fi;;
     internet)
         if "$helpers/access.sh" internet; then
-            message 'GitHub über Heim-WLAN erreichbar'
+            message @wifi_github_ok
         else
-            message 'GitHub über Heim-WLAN nicht erreichbar'
+            message @wifi_github_failed
             exit 1
         fi;;
     auto-on|auto-off|forget)
@@ -100,14 +101,14 @@ case "${1:-}" in
             auto-on)
                 mkdir -p "$profiles/auto"
                 : > "$profiles/auto/$hex"
-                message 'Automatisch verbinden: ein';;
+                message @wifi_auto_on;;
             auto-off)
                 rm -f "$profiles/auto/$hex"
-                message 'Automatisch verbinden: aus';;
+                message @wifi_auto_off;;
             forget)
                 if [ "$(cat "$run/current" 2>/dev/null)" = "$hex" ]; then off; fi
                 rm -f "$profiles/auto/$hex" "$profiles/$hex"
-                message 'WLAN gelöscht';;
+                message @wifi_deleted;;
         esac;;
     connect|restore)
         if [ "$1" = restore ]; then
@@ -124,7 +125,7 @@ case "${1:-}" in
             key=
             IFS= read -r key || true
             if [ -z "$key" ]; then
-                profile_exists "$hex" || { message 'WLAN-Schlüssel erforderlich'; exit 1; }
+                profile_exists "$hex" || { message @wifi_key_required; exit 1; }
                 key=$(cat "$profiles/$hex")
             fi
             valid_key "$key" || exit 2
@@ -154,7 +155,7 @@ case "${1:-}" in
             association=$(cli status)
             [ "$(printf '%s\n' "$association" | sed -n 's/^wpa_state=//p')" = COMPLETED ] && break
             i=$((i+1))
-            [ "$i" -lt 30 ] || { message 'Anmeldung fehlgeschlagen. Schlüssel oder Empfang prüfen.'; exit 1; }
+            [ "$i" -lt 30 ] || { message @wifi_login_failed; exit 1; }
             sleep 1
         done
         joined=$(printf '%s\n' "$association" | sed -n 's/^id_str=//p')
@@ -169,15 +170,15 @@ case "${1:-}" in
             [ "$joined" = "$hex" ] || exit 1
         fi
         udhcpc -n -t 4 -T 3 -i "$iface" -p "$run/dhcp.pid" -s "$helpers/lease.sh" 9>&- </dev/null >/dev/null 2>&1 || {
-            message 'WLAN verbunden, DHCP fehlgeschlagen'; exit 1;
+            message @wifi_dhcp_failed; exit 1;
         }
-        [ -s "$run/lease" ] || { message 'Keine DHCP-Adresse'; exit 1; }
+        [ -s "$run/lease" ] || { message @wifi_no_dhcp; exit 1; }
         if [ "$mode" = connect ]; then
             printf '%s\n' "$key" > "$profiles/$hex.new"
             mv "$profiles/$hex.new" "$profiles/$hex"
             rm -f "$run/paused"
         fi
         printf '%s\n' "$joined" > "$run/current"
-        message 'Verbunden';;
+        message @wifi_connected;;
     *) exit 2;;
 esac

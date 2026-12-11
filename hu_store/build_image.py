@@ -39,8 +39,12 @@ def store_layout(package, actions, catalog, repository_actions):
     home_controls = home.find("components")
     ET.SubElement(home_controls, "button", id="2910", model="912", action="900")
     models = app.find("models")
-    for mid in (910, 911, 926, 927, 929, *range(930, 938)):
+    # Names and versions are data. Rows with fixed text take a text ID from the menu, which the HMI
+    # shows in the iDrive language (store_texts.py); 938 is empty until then. 929 restores.
+    for mid in (911, 926, 930):
         ET.SubElement(models, "raDataModel", id=str(mid))
+    for mid, tid in ((910, 938), (927, 938), (929, 20006), *((mid, 938) for mid in range(931, 938))):
+        ET.SubElement(ET.SubElement(models, "textIdModel", id=str(mid), textId=str(tid)), "synonyms")
     labels = {915: "Android Auto", 916: "Check for updates", 917: "Release notes",
               918: "Install", 919: "Update", 920: "Delete", 924: "Description", 928: "No description available",
               939: "Cancel", 981: "Delete app data"}
@@ -54,6 +58,9 @@ def store_layout(package, actions, catalog, repository_actions):
         ET.SubElement(app.find("actions"), "raAction", id=str(4000+i))
         ET.SubElement(home_controls, "button", id=str(4400+i), model=str(mid), action=str(4000+i))
     ET.SubElement(app.find("events"), "focusEvent", id="6900", target="90")
+    # Opening the app screen focuses its main action, not the control used last (aa_menu.cpp).
+    for event, component in ((6902, 2914), (6903, 2915), (6904, 2916)):
+        ET.SubElement(app.find("events"), "focusEvent", id=str(event), target=str(component))
     panel = ET.SubElement(app.find("hmiStates"), "hmiState", id="90", text="App", textModel="926")
     controls = ET.SubElement(panel, "components")
     for i, mid in enumerate((910, 911, 927)):
@@ -61,16 +68,18 @@ def store_layout(package, actions, catalog, repository_actions):
     # 910 and up are model IDs, so the review's Cancel action is 915.
     for action in (*range(900, 910), 915):
         ET.SubElement(app.find("actions"), "raAction", id=str(action))
-    for i, (mid, action) in enumerate(((913,905),(914,904),(921,901),(922,902),(923,903),(925,906),(980,907))):
+    # The menu shows only the controls that apply to the app's state (aa_menu.cpp redraw): the
+    # main action first, then information, then restoring and removing. Component IDs follow
+    # this order. Model 929 restores the version kept for a rollback.
+    for i, (mid, action) in enumerate(((921, 901), (922, 902), (913, 905), (914, 904), (925, 906),
+                                       (929, 908), (923, 903), (980, 907))):
         ET.SubElement(controls, "button", id=str(2914+i), model=str(mid), action=str(action))
-    # Last, so the controller paths above keep their positions. Model 929 reads
-    # "Previous version: x" only while a kept slot exists.
-    ET.SubElement(controls, "button", id="2921", model="929", action="908")
     # Permission review before an install, or before an update that adds permissions. One state per
-    # count of listed permissions keeps the buttons right below the list. Model 930 is the title, 931
-    # the heading, 932-936 one permission each and 937 the confirming button. State 3100+n shows n
-    # rows; event 3110+n opens it and 3120+n moves the focus to its Cancel button, which comes first,
-    # so installing takes a deliberate turn even when the HMI remembers the last focused button.
+    # count of listed permissions keeps the buttons right below the list. Model 930 is the title (the
+    # app's name), 931 the heading, 932-936 one permission each and 937 the confirming button. State
+    # 3100+n shows n rows; event 3110+n opens it and 3120+n moves the focus to its Cancel button, which
+    # comes first, so installing takes a deliberate turn even when the HMI remembers the last focused
+    # button.
     for rows in range(1, 6):
         ET.SubElement(app.find("events"), "focusEvent", id=str(3110+rows), target=str(3100+rows))
         review = ET.SubElement(app.find("hmiStates"), "hmiState", id=str(3100+rows), text="Permissions",
@@ -91,16 +100,34 @@ def store_layout(package, actions, catalog, repository_actions):
         locales = {name: catalog.read(name).decode().splitlines() for name in catalog.namelist()}
     with zipfile.ZipFile(texts, "w") as catalog:
         for locale, lines in locales.items():
-            german = locale == "de.txt"
             lines = ["3=Apps" if line.startswith("3=") else line for line in lines]
             lines.extend(f"{i}={label}" for i, label in labels.items())
-            lines.append("811=Internet prüfen" if german else "811=Check internet")
+            lines.append("811=Check internet")
             catalog.writestr(locale, "\n".join(lines) + "\n")
     # The include is compiled inside the WLAN plugin's action registration.
     with actions.open("a") as stream:
         stream.write("    addAction(app, 806, action<806>);\n    ::registerAndroidAuto(app);\n")
     extend(package, actions)
     repository_layout.extend(package, repository_actions)
+    order_home(xml)
+
+
+def order_home(xml):
+    """Sort the Apps menu: Wi-Fi, installed and catalog apps, ways to find more apps, then settings."""
+    tree = ET.parse(xml)
+    home = tree.find('./pluginApp/hmiStates/hmiState[@id="10"]/components')
+    buttons = list(home)
+    def take(model):
+        found = [button for button in buttons if button.get("model") == model]
+        assert len(found) == 1, model
+        buttons.remove(found[0])
+        return found[0]
+    store_settings, catalog, repositories = take("940"), take("12010"), take("12000")
+    for child in list(home):
+        home.remove(child)
+    for child in (*buttons, catalog, repositories, store_settings):
+        home.append(child)
+    tree.write(xml, encoding="utf-8", xml_declaration=True)
 
 
 def main():
@@ -114,7 +141,7 @@ def main():
                         help="raw GitHub branch serving the Store-signed runtime app catalog")
     parser.add_argument("--store-public-key", type=Path, default=HERE / "store-release-key.pem",
                         help="public RSA release key in PEM format (defaults to the bundled publisher key)")
-    parser.add_argument("--store-version", default="0.2.3", type=version_number)
+    parser.add_argument("--store-version", default="0.2.5", type=version_number)
     parser.add_argument("--store-release-url", default="https://raw.githubusercontent.com/elsi06/entrynav2_store/beta-channel",
                         help="GitHub beta-channel or latest release asset base URL, or file:///export/... for emulator tests")
     parser.add_argument("--export-store-plugin", type=Path, help="new directory for signing the built plugin")
