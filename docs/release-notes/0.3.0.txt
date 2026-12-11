@@ -1,0 +1,7 @@
+Updater bleibt aktuell: Der Store bringt jetzt auch seinen Updater außerhalb der Plugin-Slots mit, also Update-Skript, Downloader, Slot-Umschaltung und WLAN-Helfer. Nach dem bestätigten Probelauf erneuert die nächste Suche nach Updates einen älteren Updater. Release-Schlüssel und Update-Adresse bleiben unverändert.
+
+Installer für den Computer: Ein neues Programm für Windows, macOS und Linux installiert, prüft und aktualisiert den Store über SSH, richtet auf Wunsch das Heim-WLAN ein und startet die Head Unit über SSH oder ENET neu. Es nimmt die neueste Version, ältere lassen sich von Hand wählen. Das Programm spricht Deutsch oder Englisch wie der Computer, eine Schritt-für-Schritt-Anleitung liegt bei.
+
+Jede Version lässt sich direkt auf die neueste aktualisieren, zum Beispiel 0.2.3 auf 0.3.0.
+
+Nur bei geparktem Fahrzeug und mit gesicherter Stromversorgung aktualisieren oder neu starten. Ein Update kann fehlschlagen und iDrive dauerhaft außer Betrieb setzen. Nutzung auf eigenes Risiko.

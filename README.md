@@ -7,7 +7,54 @@ EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store
 
 From Store 0.2.2, connecting to home Wi-Fi enables GitHub access by default for the Store catalog, app installations, and Store and app updates. Change or disable it in **Apps → Home Wi-Fi → Internet access**. [Home Wi-Fi networking](#home-wi-fi-networking)
 
-## First installation on a parked EntryEvo
+## Install on a parked EntryEvo
+
+**Deutsch:** Die [Schritt-für-Schritt-Anleitung](docs/ANLEITUNG.md) erklärt Installation und Updates ohne Vorkenntnisse.
+
+### Install with the vehicle installer
+
+The vehicle installer installs the newest signed Store release with signed updates, or brings an existing installation up to it. It runs on Windows 10/11, macOS and Linux and uses the OpenSSH client built into each. Download it from the [installer releases](https://github.com/elsi06/entrynav2_store/releases): the app for Macs with Apple silicon, a single executable for Windows or Linux, or `entry-store-installer.pyz` for any computer with Python 3.8 or later. The programs are not signed with an Apple or Microsoft certificate; the [guide](docs/ANLEITUNG.md) shows how to open them the first time. Window and messages follow the computer's language, German or English (`ENTRY_STORE_LANG=de` or `en` overrides it). From a checkout, run `python3 -m hu_installer`. Started without arguments, it opens a window. The same steps are available as commands. SSH on the head unit must already be enabled and you need its root login. The installer does not unlock SSH.
+
+Park the car, switch the ignition on, connect a battery charger and the ENET cable, and leave the network adapter on automatic addressing. In the window, select **Find car**, keep the recommended newest version, optionally enter your home Wi-Fi, and select **Install**. On the command line:
+
+```sh
+entry-store-installer discover
+entry-store-installer check
+entry-store-installer install --wifi-ssid "Home network"
+```
+
+The installer downloads the release and the Store base kit from GitHub and checks both signatures against the Store key it carries. It caches them for use without internet. The base kit holds the version-independent part of an installation: the update hook, slot switch, downloader, release key and Wi-Fi helpers. `versions` lists what can be installed. `--store-version 0.2.4` (or the version list in the window) selects an older release by hand. Going back is allowed only this way and never below the base kit's minimum version.
+
+Over SSH the installer reads the head unit's state and saves its current links and HMI service files to a local backup. It then shows the plan. The base kit's `install.sh` verifies the release signature and every file again on the head unit, checks the firmware build and the plugin's libraries, and chooses one of these paths:
+
+- **No Store yet:** installs the release in slot A with signed updates enabled.
+- **Initial installation without signed updates** (for example 0.2.0 from the first kit): adds signed updates, then stages the selected release next to the installed one. 0.2.0 goes directly to 0.3.0.
+- **Signed updates already enabled:** stages the release in the free slot. At the next iDrive start it runs on trial and is kept once **Media/Radio → Apps** opens. Otherwise the following start returns to the previous version.
+
+Any version can be installed directly over any other, for example 0.2.0 straight to 0.3.0, without the versions in between. A head unit with signed updates enabled also goes straight to the newest release through **Store settings → Update store**, for example 0.2.3 to 0.3.0.
+
+### Keep the updater up to date
+
+The signed update only replaces the Store plugin in its slot. The updater outside the slots, the bootstrap, stays as it was installed: the update hook (`store-update.sh`), the fetcher, the slot switch and the Wi-Fi helpers. Each bootstrap carries a generation number (`/opt/entry-store/bootstrap-generation`; installations without that file count as generation 1). A newer bootstrap reaches the car in two ways:
+
+- **Through iDrive** (from Store 0.3.0): each Store plugin carries the bootstrap it was built with. Once the plugin has passed its trial, the next **Check for updates** brings an older bootstrap up to that generation before checking. The release key, the release URL and the CA bundle are never replaced this way, and the root file system returns to read-only.
+- **With the vehicle installer:** every run brings an older bootstrap up to the base kit's generation, the CA bundle included. It keeps the installed release key and URL, and skips the update when the installed updater trusts another Store key.
+
+Raise `hu_store/bootstrap-generation` with every change to the bootstrap files, and keep `store-update.sh` and the slot switch compatible with earlier Store plugins, because a rollback can start an older plugin with the newer bootstrap. For example, `wifi.sh` of generation 2 reports Wi-Fi messages as text keys that Store 0.2.5 and later translate, but writes the earlier German texts while the active Store plugin is older than 0.2.5.
+
+A car jumping across many versions installs the target with the updater it already has, and gets the newer bootstrap only afterwards. Every release therefore has to stay installable by the generation 1 updater: the same signed files, the same MANIFEST format and the same Store key. A release that breaks this needs an intermediate release, or the vehicle installer, for cars still on generation 1.
+
+`check` runs all of this without changing anything. `install` asks for confirmation, runs the checks, makes the change, and checks again. With a Wi-Fi network, it asks for the password twice and saves the network as a home Wi-Fi profile with automatic connection (`--no-auto-connect` turns that off). The WPA key is derived on your computer, so the password itself is never sent, shown or logged. `wifi` saves a network on its own.
+
+After installing, the installer offers a restart, waits for the head unit and checks that iDrive loaded the Store. It asks you to open **Apps** when the Store has not loaded yet or a new version is on trial. `reboot --method ssh` requests a clean restart; the display stays dark for about three minutes. `reboot --method enet` sends the diagnostic ECUReset (`11 01`) through the gateway after a `sync` over SSH where possible. This hard reset skips the orderly shutdown and works even when SSH does not answer. The default `auto` tries SSH first. `verify` repeats the final check, and `logs` writes a support file without Wi-Fi names or keys.
+
+The root password is asked once per run, also on Windows, and handed to each SSH connection through `SSH_ASKPASS` without being written to disk. On request (`--remember-password` or the checkbox in the window) it is saved in Windows Credential Manager, the macOS keychain or the Linux Secret Service, and used from there next time. `forget-password` removes it. An SSH key (`--identity`) needs no password.
+
+Every run writes a JSON report. Reports, backups, support files, the download cache and the pinned SSH host keys (one per VIN) are kept in `%LOCALAPPDATA%\EntryNav2Store` on Windows, `~/Library/Application Support/EntryNav2Store` on macOS and `~/.local/state/entrynav2-store` on Linux. Pass `--host`, `--gateway`, `--source` or `--interface` if automatic detection picks the wrong adapter.
+
+The installer and `install.sh` are tested against a simulated gateway and a simulated head-unit file system. Their first run on a car is still to come.
+
+### Manual first installation
 
 Build a fresh image as described below, then package the Store for the matching firmware build. The package contains the ARM plugin, publisher key and Wi-Fi helpers. The vehicle supplies its own HMI, firmware and WLAN binaries.
 
@@ -81,7 +128,13 @@ Build with `--export-store-plugin <directory>` to export the plugin. Package and
 python3 hu_store/store_release.py plugin release-assets --version 0.1.0 --signing-key /path/to/private-key.pem --notes release-notes.txt
 ```
 
-Attach the files in `release-assets/` to the GitHub prerelease under their original names, together with the repository’s `LICENSE` and `DISCLAIMER.md`. Publish the signed package files from `release-assets/` at the root of `beta-channel` in one commit. Each installed slot carries the project license and disclaimer in its signed `NOTICE` alongside the third-party notices. For the first release, create that branch with its own history. Before activating an update, the head unit verifies the manifest's RSA signature and each file's SHA-256 digest. Keep the private signing key with the publisher and firmware images in the local lab.
+Attach the files in `release-assets/` to the GitHub prerelease under their original names, together with the repository’s `LICENSE` and `DISCLAIMER.md`. Also attach the signed base kit for the vehicle installer, built from the same image and signed with the same key:
+
+```sh
+python3 hu_store/package_base_kit.py artifacts/hu-store/store.ext4 entrynav2-store-base.tar.gz --signing-key /path/to/private-key.pem
+```
+
+Attach `entrynav2-store-base.tar.gz` and `entrynav2-store-base.tar.gz.sig`. The installer uses the base kit of the newest release that has one. Add `--firmware BUILD` for each further firmware build the kit was tested on and raise `--min-version` when older releases no longer work with the current bootstrap. The packager refuses an image whose bootstrap generation or `store-update.sh` differs from the repository. Publish the signed package files from `release-assets/` at the root of `beta-channel` in one commit. Each installed slot carries the project license and disclaimer in its signed `NOTICE` alongside the third-party notices. For the first release, create that branch with its own history. Before activating an update, the head unit verifies the manifest's RSA signature and each file's SHA-256 digest. Keep the private signing key with the publisher and firmware images in the local lab.
 
 ### Release the publisher action
 
@@ -97,9 +150,11 @@ git tag -f v1 <commit> && git push -f origin refs/tags/v1
 python3 hu_store/build_self_update_test.py artifacts/store-test.ext4 artifacts/store-packages
 python3 hu_store/check_self_update.py artifacts/store-test.ext4 artifacts/store-packages artifacts/self-update-test
 python3 hu_store/check_wifi.py artifacts/store-test.ext4 artifacts/store-https-test --store-assets artifacts/store-packages/good
+python3 hu_store/build_image.py artifacts/bootstrap-test.ext4 --store-release-url file:///export/store-release --store-version 1.0.0
+python3 hu_store/check_bootstrap_refresh.py artifacts/bootstrap-test.ext4 artifacts/bootstrap-refresh-test
 ```
 
-The test image trusts a temporary lab key. The iDrive test uses locally supplied releases and boots the same private disk copy three times to verify an update and recovery from a broken plugin. The separate Wi-Fi test exercises HTTPS downloads, certificate validation, and a redirect over simulated radios.
+The test image trusts a temporary lab key. The iDrive test uses locally supplied releases and boots the same private disk copy three times to verify an update and recovery from a broken plugin. The separate Wi-Fi test exercises HTTPS downloads, certificate validation, and a redirect over simulated radios. The bootstrap test marks the image's updater as generation 1 and checks that **Check for updates** in iDrive brings it to the current generation.
 
 ## Home Wi-Fi networking
 

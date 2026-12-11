@@ -1,0 +1,125 @@
+name: Vehicle installer
+
+on:
+  pull_request:
+    paths: [hu_installer/**, hu_store/vehicle_install.sh, .github/workflows/installer.yml]
+  push:
+    branches: [main]
+    tags: ['installer-v*']
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: entry-store-installer-windows-x64.exe
+          - os: macos-latest
+            name: entry-store-installer-macos-arm64
+          - os: ubuntu-22.04
+            name: entry-store-installer-linux-x64
+          - os: ubuntu-22.04-arm
+            name: entry-store-installer-linux-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Unit tests
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a python -m unittest discover -s hu_installer -t . -v
+          else python -m unittest discover -s hu_installer -t . -v; fi
+      - name: Build single-file executable
+        shell: bash
+        run: |
+          python -m pip install pyinstaller==6.22.3
+          name="${{ matrix.name }}"
+          python -m PyInstaller --onefile --clean --name "${name%.exe}" --paths . \
+            --hidden-import hu_installer.gui --hidden-import tkinter hu_installer/__main__.py
+          "dist/${{ matrix.name }}" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}
+          if-no-files-found: error
+      # A double-clickable app for macOS; the single file above opens a Terminal window first.
+      - name: Build macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app="EntryNav2 Store Installer"
+          python -m PyInstaller --windowed --clean --noconfirm --name "$app" --distpath appdist --workpath appbuild \
+            --osx-bundle-identifier io.github.elsi06.entrynav2store.installer --paths . \
+            --hidden-import hu_installer.gui --hidden-import tkinter hu_installer/__main__.py
+          "appdist/$app.app/Contents/MacOS/$app" --version
+          ditto -c -k --keepParent "appdist/$app.app" entry-store-installer-macos-app.zip
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: entry-store-installer-macos-app.zip
+          path: entry-store-installer-macos-app.zip
+          if-no-files-found: error
+
+  pyz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build Python zip application (any OS with Python 3.8+)
+        run: |
+          mkdir -p stage/hu_installer
+          cp hu_installer/*.py stage/hu_installer/ && rm stage/hu_installer/test_*.py stage/hu_installer/fixtures.py
+          python3 -m zipapp stage -m 'hu_installer.cli:main' -p '/usr/bin/env python3' -o entry-store-installer.pyz
+          python3 entry-store-installer.pyz --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: entry-store-installer.pyz
+          path: entry-store-installer.pyz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/installer-v')
+    needs: [build, pyz]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/installer-release.md
+          sparse-checkout-cone-mode: false
+      - run: cp docs/installer-release.md notes.md
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish prerelease with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd assets
+          sha256sum * > SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --title "Vehicle installer ${TAG#installer-v}" \
+            --notes-file "$GITHUB_WORKSPACE/notes.md" ./*

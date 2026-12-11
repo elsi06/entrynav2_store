@@ -54,9 +54,19 @@ def catalog_url(value):
     return value
 
 
-def build(directory, compiler, catalog, url=CATALOG_URL):
+BOOTSTRAP = ("store-fetch", "store-switch", "store-update.sh", "lease.sh", "wifi.sh", "access.sh",
+             "store-network.sh", "store-online")
+
+
+def build(directory, compiler, catalog, url=CATALOG_URL, bootstrap=None):
     helpers = directory / "app-tools"
     helpers.mkdir()
+    if bootstrap:
+        # The bootstrap outside the slots, refreshed by store-bootstrap.sh once this plugin passed its trial.
+        for name in BOOTSTRAP:
+            shutil.copyfile(bootstrap / name, helpers / f"boot-{name}")
+        shutil.copyfile(HERE / "bootstrap-generation", helpers / "boot-generation")
+        shutil.copyfile(HERE / "store-bootstrap.sh", helpers / "store-bootstrap.sh")
     # Shipped inside the signed plugin, so a Store update can move the runtime catalog.
     (helpers / "catalog-url").write_text(catalog_url(url) + "\n", encoding="ascii")
     aa = next((entry for entry in catalog if entry["id"] == "android-auto"), None)
