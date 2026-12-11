@@ -1,7 +1,7 @@
-Updater bleibt aktuell: Der Store bringt jetzt auch seinen Updater außerhalb der Plugin-Slots mit, also Update-Skript, Downloader, Slot-Umschaltung und WLAN-Helfer. Nach dem bestätigten Probelauf erneuert die nächste Suche nach Updates einen älteren Updater. Release-Schlüssel und Update-Adresse bleiben unverändert.
+Updater stays current: the Store now also carries its updater outside the plugin slots, that is the update script, downloader, slot switch and Wi-Fi helpers. After the trial is confirmed, the next check for updates brings an older updater up to date. The release key and the update address stay unchanged.
 
-Installer für den Computer: Ein neues Programm für Windows, macOS und Linux installiert, prüft und aktualisiert den Store über SSH, richtet auf Wunsch das Heim-WLAN ein und startet die Head Unit über SSH oder ENET neu. Es nimmt die neueste Version, ältere lassen sich von Hand wählen. Das Programm spricht Deutsch oder Englisch wie der Computer, eine Schritt-für-Schritt-Anleitung liegt bei.
+Installer for your computer: a new program for Windows, macOS and Linux installs, checks and updates the Store over SSH, sets up home Wi-Fi if you like and restarts the head unit over SSH or ENET. It takes the newest version; older ones can be chosen by hand. A step-by-step guide is included.
 
-Jede Version lässt sich direkt auf die neueste aktualisieren, zum Beispiel 0.2.3 auf 0.3.0.
+Every version can be updated straight to the newest one, for example 0.2.3 to 0.3.0.
 
-Nur bei geparktem Fahrzeug und mit gesicherter Stromversorgung aktualisieren oder neu starten. Ein Update kann fehlschlagen und iDrive dauerhaft außer Betrieb setzen. Nutzung auf eigenes Risiko.
+Update or restart only with the vehicle parked and its power supply secured. An update can fail and leave iDrive permanently unusable. Use at your own risk.

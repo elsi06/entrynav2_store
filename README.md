@@ -9,11 +9,11 @@ From Store 0.2.2, connecting to home Wi-Fi enables GitHub access by default for 
 
 ## Install on a parked EntryEvo
 
-**Deutsch:** Die [Schritt-für-Schritt-Anleitung](docs/ANLEITUNG.md) erklärt Installation und Updates ohne Vorkenntnisse.
+New to this? The [step-by-step install guide](docs/INSTALL-GUIDE.md) covers installing and updating without prior knowledge.
 
 ### Install with the vehicle installer
 
-The vehicle installer installs the newest signed Store release with signed updates, or brings an existing installation up to it. It runs on Windows 10/11, macOS and Linux and uses the OpenSSH client built into each. Download it from the [installer releases](https://github.com/elsi06/entrynav2_store/releases): the app for Macs with Apple silicon, a single executable for Windows or Linux, or `entry-store-installer.pyz` for any computer with Python 3.8 or later. The programs are not signed with an Apple or Microsoft certificate; the [guide](docs/ANLEITUNG.md) shows how to open them the first time. Window and messages follow the computer's language, German or English (`ENTRY_STORE_LANG=de` or `en` overrides it). From a checkout, run `python3 -m hu_installer`. Started without arguments, it opens a window. The same steps are available as commands. SSH on the head unit must already be enabled and you need its root login. The installer does not unlock SSH.
+The vehicle installer installs the newest signed Store release with signed updates, or brings an existing installation up to it. It runs on Windows 10/11, macOS and Linux and uses the OpenSSH client built into each. Download it from the [installer releases](https://github.com/elsi06/entrynav2_store/releases): the app for Macs with Apple silicon, a single executable for Windows or Linux, or `entry-store-installer.pyz` for any computer with Python 3.8 or later. The programs are not signed with an Apple or Microsoft certificate; the [install guide](docs/INSTALL-GUIDE.md) shows how to open them the first time. Window and messages follow the computer's language, German or English (`ENTRY_STORE_LANG=de` or `en` overrides it). From a checkout, run `python3 -m hu_installer`. Started without arguments, it opens a window. The same steps are available as commands. SSH on the head unit must already be enabled and you need its root login. The installer does not unlock SSH.
 
 Park the car, switch the ignition on, connect a battery charger and the ENET cable, and leave the network adapter on automatic addressing. In the window, select **Find car**, keep the recommended newest version, optionally enter your home Wi-Fi, and select **Install**. On the command line:
 
