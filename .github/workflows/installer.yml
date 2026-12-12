@@ -1,4 +1,4 @@
-name: Vehicle installer
+name: Installer
 
 on:
   pull_request:
@@ -93,7 +93,8 @@ jobs:
       - name: Build Python zip application (any OS with Python 3.8+)
         run: |
           mkdir -p stage/hu_installer
-          cp hu_installer/*.py stage/hu_installer/ && rm stage/hu_installer/test_*.py stage/hu_installer/fixtures.py
+          cp hu_installer/*.py stage/hu_installer/
+          rm stage/hu_installer/test_*.py stage/hu_installer/fixtures.py stage/hu_installer/check_ssh_login.py
           python3 -m zipapp stage -m 'hu_installer.cli:main' -p '/usr/bin/env python3' -o entry-store-installer.pyz
           python3 entry-store-installer.pyz --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -126,20 +127,33 @@ jobs:
         with:
           path: assets
           merge-multiple: true
+      # One plainly named file per computer; the macOS single file stays a CI build, the app replaces it.
       # The programs carry this project's code, so each copy comes with its license and Required Notice.
-      - run: cp LICENSE DISCLAIMER.md assets/
+      - name: Name the downloads
+        run: |
+          mkdir release
+          mv assets/entry-store-installer-windows-x64.exe release/EntryNav2-Store-Installer-Windows.exe
+          mv assets/entry-store-installer-macos-app.zip release/EntryNav2-Store-Installer-Mac.zip
+          mv assets/entry-store-installer-linux-x64 release/EntryNav2-Store-Installer-Linux-x64
+          mv assets/entry-store-installer-linux-arm64 release/EntryNav2-Store-Installer-Linux-ARM64
+          mv assets/entry-store-installer.pyz release/EntryNav2-Store-Installer-Python.pyz
+          cp LICENSE DISCLAIMER.md release/
       # Provenance: `gh attestation verify FILE --repo elsi06/entrynav2_store` shows that a download was
       # built by this workflow from this repository's tagged commit.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            assets/entry-store-installer*
-      - name: Publish prerelease with checksums
+            release/EntryNav2-Store-Installer-*
+      # Published as the repository's latest release, so the fixed links
+      # releases/latest/download/EntryNav2-Store-Installer-* always give the newest installer.
+      # Store releases are therefore created as prereleases or with --latest=false.
+      - name: Publish the latest release with checksums
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          cd assets
+          cd release
           sha256sum * > SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --title "Vehicle installer ${TAG#installer-v}" \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --latest \
+            --title "EntryNav2 Store Installer ${TAG#installer-v} for Windows, Mac and Linux" \
             --notes-file "$GITHUB_WORKSPACE/notes.md" ./*

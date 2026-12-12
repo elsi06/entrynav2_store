@@ -3,17 +3,29 @@
 > [!WARNING]
 > Installing or modifying this software can brick your head unit. Recovery may require professional service or replacement, at your expense. Provided AS IS; use at your own risk, subject to applicable law. [Read the risk and liability disclaimer](DISCLAIMER.md).
 
-EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the beta](https://github.com/elsi06/entrynav2_store/releases)
+EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the installer](#download)
 
 From Store 0.2.2, connecting to home Wi-Fi enables GitHub access by default for the Store catalog, app installations, and Store and app updates. Change or disable it in **Apps → Home Wi-Fi → Internet access**. [Home Wi-Fi networking](#home-wi-fi-networking)
 
-## Install on a parked EntryEvo
+## Download
+
+Download one file, the installer for your computer. It downloads the Store by itself and guides you through the installation.
+
+| Your computer | Download |
+|---|---|
+| Windows 10 or 11 | [EntryNav2-Store-Installer-Windows.exe](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Windows.exe) |
+| Mac with an M1, M2, M3 or newer chip | [EntryNav2-Store-Installer-Mac.zip](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Mac.zip), then unzip it with a double-click |
+| Mac with an Intel chip | [EntryNav2-Store-Installer-Python.pyz](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Python.pyz), needs Python 3.8 or newer |
+| Linux PC | [EntryNav2-Store-Installer-Linux-x64](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Linux-x64) |
+| Raspberry Pi or other Linux on ARM | [EntryNav2-Store-Installer-Linux-ARM64](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Linux-ARM64) |
 
 New to this? The [step-by-step install guide](docs/INSTALL-GUIDE.md) covers installing and updating without prior knowledge.
 
+## Install on a parked EntryEvo
+
 ### Install with the vehicle installer
 
-The vehicle installer installs the newest signed Store release with signed updates, or brings an existing installation up to it. It runs on Windows 10/11, macOS and Linux and uses the OpenSSH client built into each. Download it from the [installer releases](https://github.com/elsi06/entrynav2_store/releases): the app for Macs with Apple silicon, a single executable for Windows or Linux, or `entry-store-installer.pyz` for any computer with Python 3.8 or later. The programs are not signed with an Apple or Microsoft certificate; the [install guide](docs/INSTALL-GUIDE.md) shows how to open them the first time. Window and messages follow the computer's language, German or English (`ENTRY_STORE_LANG=de` or `en` overrides it). From a checkout, run `python3 -m hu_installer`. Started without arguments, it opens a window. The same steps are available as commands. SSH on the head unit must already be enabled and you need its root login. The installer does not unlock SSH.
+The vehicle installer installs the newest signed Store release with signed updates, or brings an existing installation up to it. It runs on Windows 10/11, macOS and Linux and uses the OpenSSH client built into each. Download it [above](#download): the app for Macs with Apple silicon, a single executable for Windows or Linux, or the `.pyz` file for any computer with Python 3.8 or later. The programs are not signed with an Apple or Microsoft certificate; the [install guide](docs/INSTALL-GUIDE.md) shows how to open them the first time. Window and messages follow the computer's language, German or English (`ENTRY_STORE_LANG=de` or `en` overrides it). From a checkout, run `python3 -m hu_installer`. Started without arguments, it opens a window. The same steps are available as commands. SSH on the head unit must already be enabled and you need its root login. The installer does not unlock SSH.
 
 Park the car, switch the ignition on, connect a battery charger and the ENET cable, and leave the network adapter on automatic addressing. In the window, select **Find car**, keep the recommended newest version, optionally enter your home Wi-Fi, and select **Install**. On the command line:
 
@@ -52,7 +64,7 @@ The root password is asked once per run, also on Windows, and handed to each SSH
 
 Every run writes a JSON report. Reports, backups, support files, the download cache and the pinned SSH host keys (one per VIN) are kept in `%LOCALAPPDATA%\EntryNav2Store` on Windows, `~/Library/Application Support/EntryNav2Store` on macOS and `~/.local/state/entrynav2-store` on Linux. Pass `--host`, `--gateway`, `--source` or `--interface` if automatic detection picks the wrong adapter.
 
-Push a tag such as `installer-v0.1.1` to publish the installer. The workflow builds every program, attaches `LICENSE`, `DISCLAIMER.md` and `SHA256SUMS`, and records a signed build provenance for each program. `gh attestation verify entry-store-installer-windows-x64.exe --repo elsi06/entrynav2_store` confirms that a download was built by that workflow from this repository. The programs are not signed with an Apple or Microsoft certificate.
+Push a tag such as `installer-v0.1.1` to publish the installer. The workflow builds every program under the names above, attaches `LICENSE`, `DISCLAIMER.md` and `SHA256SUMS`, and records a signed build provenance for each program. It publishes the installer as the repository's latest release, which the download links point to, so create Store releases as prereleases or with `--latest=false`. `gh attestation verify EntryNav2-Store-Installer-Windows.exe --repo elsi06/entrynav2_store` confirms that a download was built by that workflow from this repository. The programs are not signed with an Apple or Microsoft certificate.
 
 The installer and `install.sh` are tested against a simulated gateway and a simulated head-unit file system. Their first run on a car is still to come.
 
@@ -130,7 +142,7 @@ Build with `--export-store-plugin <directory>` to export the plugin. Package and
 python3 hu_store/store_release.py plugin release-assets --version 0.1.0 --signing-key /path/to/private-key.pem --notes release-notes.txt
 ```
 
-Attach the files in `release-assets/` to the GitHub prerelease under their original names. Their signed `NOTICE` already carries the project license, its `Required Notice` line and the disclaimer, so `LICENSE` and `DISCLAIMER.md` are not attached separately. Also attach the signed base kit for the vehicle installer, built from the same image and signed with the same key:
+Attach the files in `release-assets/` to the GitHub prerelease under their original names. A stable Store release needs `--latest=false`, because the latest release is the installer that the download links point to. Begin the release text with a line pointing users to the installer, as nobody installs from these files by hand: `**To install or update, you need no file here.** Use the [installer](https://github.com/elsi06/entrynav2_store#download) or **Update store** in iDrive.` Their signed `NOTICE` already carries the project license, its `Required Notice` line and the disclaimer, so `LICENSE` and `DISCLAIMER.md` are not attached separately. Also attach the signed base kit for the vehicle installer, built from the same image and signed with the same key:
 
 ```sh
 python3 hu_store/package_base_kit.py artifacts/hu-store/store.ext4 entrynav2-store-base.tar.gz --signing-key /path/to/private-key.pem
