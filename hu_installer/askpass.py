@@ -39,9 +39,11 @@ def client_main(argv: list[str]) -> int:
         return 1
     if not data.startswith(b"OK\n"):
         return 1
-    sys.stdout.write(data[3:].decode("utf-8"))
-    sys.stdout.write("\n")
-    sys.stdout.flush()
+    # Raw UTF-8 bytes: a text stream would use the ANSI code page on Windows
+    # and turn characters such as umlauts into different bytes.
+    out = sys.stdout.buffer
+    out.write(data[3:] + b"\n")
+    out.flush()
     return 0
 
 

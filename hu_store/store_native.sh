@@ -8,12 +8,16 @@ ssl=/usr/bin/openssl
 op=$1 id=$2 repo=$3 expected=${4:-} expected_digest=${5:-}
 case "$id" in ''|*[!a-z0-9-]*) exit 5;; esac
 case "$repo" in *[!A-Za-z0-9_./-]*|*/*/*|./*|../*|*/.|*/..|/*|*/) exit 5;; */*) ;; *) exit 5;; esac
-# The signed Store catalog may withdraw versions of the apps it lists. Only format 2 carries them, and
-# only for the repository the catalog lists under this ID.
+# The signed Store catalog may withdraw versions of the apps it lists. Format 2 and 3 carry them, and
+# only for the repository the catalog lists under this ID. Format 3 may also revoke publisher keys,
+# for every app, and expires: past its expiry it vouches for no install or update of a listed app.
+# Exit codes beyond the installer's: 10 Store update required, 11 release withdrawn, 12 installed
+# release withdrawn, 13 publisher key revoked, 14 catalog expired or not verifiable.
 listed=/var/local/data/entry-store/catalog/store-catalog.txt
+. "$tools/catalog-lib.sh"
 catalog_lists() {
     [ -f "$listed" ] && "$bb" awk -v app="$id" -v source="$repo" '
-        NR==1 && $0!="entrynav2-store-catalog 2" {exit 1}
+        NR==1 && $0!="entrynav2-store-catalog 2" && $0!="entrynav2-store-catalog 3" {exit 1}
         $1=="app" && $2==app && tolower($4)==tolower(source) {found=1}
         END {exit !found}' "$listed"
 }
@@ -22,8 +26,9 @@ withdrawn() {
         $1=="withdraw" && $2==app && $3==version {found=1} END {exit !found}' "$listed"
 }
 # A check reads the newest catalog first, before taking the source lock that store-sources needs.
-# Without a connection the saved catalog still applies.
-if [ "$op" = check ] && catalog_lists; then
+# Without a connection the saved catalog still applies. Once format 3 was accepted every check
+# refreshes it, since its revocations apply to every app.
+if [ "$op" = check ] && { catalog_lists || [ -f "$catalog_state/catalog-3-serial" ]; }; then
     "$tools/store-sources" catalog-refresh >/dev/null 2>&1 || true
 fi
 case "${0##*/}" in
@@ -73,14 +78,32 @@ case "$channel" in
     *) exit 5 ;;
 esac
 fetch() { "$tools/aa-fetch" "$base/$1" "$2" || exit 4; }
-catalog=0
-case "$op" in install|update|check)
-    # store-sources saves only a catalog signed with the Store key. Check that again before using it.
-    if [ -f "$listed.sig" ] && "$ssl" dgst -sha256 -verify /opt/entry-store/release.pem \
-            -signature "$listed.sig" "$listed" >/dev/null 2>&1 && catalog_lists; then
-        catalog=1
+catalog=0 revocations=0 stale=0
+case "$op" in install|update|check|description)
+    # store-sources saves only a verified catalog. Check it again, with the key that must have signed it.
+    if saved_catalog_valid; then
+        if [ "$format" != 1 ] && catalog_lists; then catalog=1; fi
+        if [ "$format" = 3 ]; then
+            revocations=1
+            if catalog_lists && catalog_expired; then stale=1; fi
+        fi
+    elif [ -f "$catalog_state/catalog-3-serial" ] && catalog_lists; then
+        stale=1
     fi ;;
 esac
+if [ "$revocations" = 1 ]; then
+    fingerprint=$(key_fingerprint "$key") || exit 5
+    if catalog_revokes "$fingerprint"; then
+        # Exit 13: the catalog revoked this publisher key. Delete stays available.
+        "$bb" rm -f "$state/VERSION" "$state/digest"
+        exit 13
+    fi
+fi
+if [ "$stale" = 1 ] && [ "$op" != description ]; then
+    # Exit 14: refresh the catalog first. It may withdraw this release or revoke its key.
+    "$bb" rm -f "$state/VERSION" "$state/digest"
+    exit 14
+fi
 hash() { sum=$("$ssl" dgst -sha256 "$1") || exit 5; printf '%s\n' "${sum##* }"; }
 valid_file() {
     [ "$("$bb" wc -c < "$1")" -eq "$2" ] && [ "$(hash "$1")" = "$3" ] || exit 5

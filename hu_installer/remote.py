@@ -53,7 +53,9 @@ class Result:
 def find_ssh(explicit: str | None = None) -> str:
     candidates = [explicit] if explicit else ["ssh"]
     if sys.platform == "win32" and not explicit:
-        candidates.append(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh.exe"))
+        # Windows' own OpenSSH first: an ssh from Git for Windows or MSYS2 that may
+        # come earlier in PATH parses quoted option values differently.
+        candidates.insert(0, os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh.exe"))
     for candidate in candidates:
         path = shutil.which(candidate) if candidate else None
         if path:

@@ -16,15 +16,17 @@ This guide walks you step by step through installing the Store with the installe
 
 ## 1. Download the installer
 
-Open the [releases page](https://github.com/elsi06/entrynav2_store/releases) and look for the newest **Vehicle installer** entry. Download the file for your computer:
+Download one file, the one for your computer. Each link always gives the newest installer.
 
-| Computer | File |
+| Your computer | Download |
 |---|---|
-| Windows | `entry-store-installer-windows-x64.exe` |
-| Mac with Apple silicon (M1 or newer) | `entry-store-installer-macos-app.zip`, then unzip it with a double-click |
-| Linux (PC) | `entry-store-installer-linux-x64` |
-| Linux (ARM, for example Raspberry Pi) | `entry-store-installer-linux-arm64` |
-| Mac with an Intel chip, or any other computer with Python 3.8 or newer | `entry-store-installer.pyz` |
+| Windows 10 or 11 | [EntryNav2-Store-Installer-Windows.exe](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Windows.exe) |
+| Mac with an M1, M2, M3 or newer chip | [EntryNav2-Store-Installer-Mac.zip](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Mac.zip), then unzip it with a double-click |
+| Mac with an Intel chip | [EntryNav2-Store-Installer-Python.pyz](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Python.pyz), needs Python 3.8 or newer |
+| Linux PC | [EntryNav2-Store-Installer-Linux-x64](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Linux-x64) |
+| Raspberry Pi or other Linux on ARM | [EntryNav2-Store-Installer-Linux-ARM64](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Linux-ARM64) |
+
+The installer downloads the Store by itself. You need no other file from the releases page.
 
 The programs are not registered with Apple or Microsoft, so the system warns you the first time you start them, as described below.
 
@@ -34,7 +36,7 @@ The programs are not registered with Apple or Microsoft, so the system warns you
 
 **macOS:** drag the unzipped **EntryNav2 Store Installer** app into the Applications folder and double-click it. macOS reports that it cannot verify the app. Click **Done**. Then open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the message about the app. Confirm with your Mac password. This is needed only the first time. If macOS asks whether the app may accept incoming connections, choose **Allow**.
 
-**Linux:** make the file executable, for example in the file manager under Properties → Permissions, or in a terminal with `chmod +x entry-store-installer-linux-x64`. Then start it with a double-click or from the terminal.
+**Linux:** make the file executable, for example in the file manager under Properties → Permissions, or in a terminal with `chmod +x EntryNav2-Store-Installer-Linux-x64`. Then start it with a double-click or from the terminal.
 
 The installer shows its texts in English, or in German when the computer is set to German.
 

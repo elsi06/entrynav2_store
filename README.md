@@ -3,17 +3,29 @@
 > [!WARNING]
 > Installing or modifying this software can brick your head unit. Recovery may require professional service or replacement, at your expense. Provided AS IS; use at your own risk, subject to applicable law. [Read the risk and liability disclaimer](DISCLAIMER.md).
 
-EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the beta](https://github.com/elsi06/entrynav2_store/releases)
+EntryNav2 Store adds home Wi-Fi setup, Android Auto management, and signed Store updates to iDrive. This development version also lets you add a GitHub repository from iDrive and manage its app with the same installer used by the catalog. The first public beta was tested in the EntryEvo emulator for MINI F56 firmware 002.176.001. Store 0.2.0 built from commit `81a44ec` was installed over ENET on a MINI EntryEvo with firmware build `202402191339`. After a full head-unit restart the driver opened **Media/Radio → Apps**. This vehicle check covered first installation and menu startup. [Download the installer](#download)
 
 From Store 0.2.2, connecting to home Wi-Fi enables GitHub access by default for the Store catalog, app installations, and Store and app updates. Change or disable it in **Apps → Home Wi-Fi → Internet access**. [Home Wi-Fi networking](#home-wi-fi-networking)
 
-## Install on a parked EntryEvo
+## Download
+
+Download one file, the installer for your computer. It downloads the Store by itself and guides you through the installation.
+
+| Your computer | Download |
+|---|---|
+| Windows 10 or 11 | [EntryNav2-Store-Installer-Windows.exe](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Windows.exe) |
+| Mac with an M1, M2, M3 or newer chip | [EntryNav2-Store-Installer-Mac.zip](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Mac.zip), then unzip it with a double-click |
+| Mac with an Intel chip | [EntryNav2-Store-Installer-Python.pyz](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Python.pyz), needs Python 3.8 or newer |
+| Linux PC | [EntryNav2-Store-Installer-Linux-x64](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Linux-x64) |
+| Raspberry Pi or other Linux on ARM | [EntryNav2-Store-Installer-Linux-ARM64](https://github.com/elsi06/entrynav2_store/releases/latest/download/EntryNav2-Store-Installer-Linux-ARM64) |
 
 New to this? The [step-by-step install guide](docs/INSTALL-GUIDE.md) covers installing and updating without prior knowledge.
 
+## Install on a parked EntryEvo
+
 ### Install with the vehicle installer
 
-The vehicle installer installs the newest signed Store release with signed updates, or brings an existing installation up to it. It runs on Windows 10/11, macOS and Linux and uses the OpenSSH client built into each. Download it from the [installer releases](https://github.com/elsi06/entrynav2_store/releases): the app for Macs with Apple silicon, a single executable for Windows or Linux, or `entry-store-installer.pyz` for any computer with Python 3.8 or later. The programs are not signed with an Apple or Microsoft certificate; the [install guide](docs/INSTALL-GUIDE.md) shows how to open them the first time. Window and messages follow the computer's language, German or English (`ENTRY_STORE_LANG=de` or `en` overrides it). From a checkout, run `python3 -m hu_installer`. Started without arguments, it opens a window. The same steps are available as commands. SSH on the head unit must already be enabled and you need its root login. The installer does not unlock SSH.
+The vehicle installer installs the newest signed Store release with signed updates, or brings an existing installation up to it. It runs on Windows 10/11, macOS and Linux and uses the OpenSSH client built into each. Download it [above](#download): the app for Macs with Apple silicon, a single executable for Windows or Linux, or the `.pyz` file for any computer with Python 3.8 or later. The programs are not signed with an Apple or Microsoft certificate; the [install guide](docs/INSTALL-GUIDE.md) shows how to open them the first time. Window and messages follow the computer's language, German or English (`ENTRY_STORE_LANG=de` or `en` overrides it). From a checkout, run `python3 -m hu_installer`. Started without arguments, it opens a window. The same steps are available as commands. SSH on the head unit must already be enabled and you need its root login. The installer does not unlock SSH.
 
 Park the car, switch the ignition on, connect a battery charger and the ENET cable, and leave the network adapter on automatic addressing. In the window, select **Find car**, keep the recommended newest version, optionally enter your home Wi-Fi, and select **Install**. On the command line:
 
@@ -52,7 +64,7 @@ The root password is asked once per run, also on Windows, and handed to each SSH
 
 Every run writes a JSON report. Reports, backups, support files, the download cache and the pinned SSH host keys (one per VIN) are kept in `%LOCALAPPDATA%\EntryNav2Store` on Windows, `~/Library/Application Support/EntryNav2Store` on macOS and `~/.local/state/entrynav2-store` on Linux. Pass `--host`, `--gateway`, `--source` or `--interface` if automatic detection picks the wrong adapter.
 
-Push a tag such as `installer-v0.1.1` to publish the installer. The workflow builds every program, attaches `LICENSE`, `DISCLAIMER.md` and `SHA256SUMS`, and records a signed build provenance for each program. `gh attestation verify entry-store-installer-windows-x64.exe --repo elsi06/entrynav2_store` confirms that a download was built by that workflow from this repository. The programs are not signed with an Apple or Microsoft certificate.
+Push a tag such as `installer-v0.1.1` to publish the installer. The workflow builds every program under the names above, attaches `LICENSE`, `DISCLAIMER.md` and `SHA256SUMS`, and records a signed build provenance for each program. It publishes the installer as the repository's latest release, which the download links point to, so create Store releases as prereleases or with `--latest=false`. `gh attestation verify EntryNav2-Store-Installer-Windows.exe --repo elsi06/entrynav2_store` confirms that a download was built by that workflow from this repository. The programs are not signed with an Apple or Microsoft certificate.
 
 The installer and `install.sh` are tested against a simulated gateway and a simulated head-unit file system. Their first run on a car is still to come.
 
@@ -130,7 +142,7 @@ Build with `--export-store-plugin <directory>` to export the plugin. Package and
 python3 hu_store/store_release.py plugin release-assets --version 0.1.0 --signing-key /path/to/private-key.pem --notes release-notes.txt
 ```
 
-Attach the files in `release-assets/` to the GitHub prerelease under their original names. Their signed `NOTICE` already carries the project license, its `Required Notice` line and the disclaimer, so `LICENSE` and `DISCLAIMER.md` are not attached separately. Also attach the signed base kit for the vehicle installer, built from the same image and signed with the same key:
+Attach the files in `release-assets/` to the GitHub prerelease under their original names. A stable Store release needs `--latest=false`, because the latest release is the installer that the download links point to. Begin the release text with a line pointing users to the installer, as nobody installs from these files by hand: `**To install or update, you need no file here.** Use the [installer](https://github.com/elsi06/entrynav2_store#download) or **Update store** in iDrive.` Their signed `NOTICE` already carries the project license, its `Required Notice` line and the disclaimer, so `LICENSE` and `DISCLAIMER.md` are not attached separately. Also attach the signed base kit for the vehicle installer, built from the same image and signed with the same key:
 
 ```sh
 python3 hu_store/package_base_kit.py artifacts/hu-store/store.ext4 entrynav2-store-base.tar.gz --signing-key /path/to/private-key.pem
@@ -188,17 +200,35 @@ For Android Auto the adapter reads the stable tag, release body, and official ar
 
 Connect to Wi-Fi and open **Media/Radio → Apps → App catalog**. The Store downloads the signed catalog on first use and keeps it for offline browsing. Select **Refresh catalog** to fetch the latest list. **Next page** appears when the catalog has more than four apps. Select an app to add its repository. The catalog pins each publisher's key fingerprint, so the Store adds the repository without the manual fingerprint comparison and opens the app. Apps that are already added show a check mark (✓).
 
-The head unit accepts only a catalog signed with the Store release key and never returns to a catalog with a lower serial number. The catalog exists in two formats with the same apps. Current Stores read format 2 and fall back to format 1 only until they have accepted a format 2 catalog. Stores that predate format 2 keep reading format 1. Each format has its own serial on the head unit. If a repository's published key differs from the catalog, the Store refuses to add it. A format 2 catalog can also withdraw versions of a listed app. **Check for updates** refreshes the catalog first, then neither offers nor installs a withdrawn version. If the installed version is withdrawn, it suggests **Restore previous version**. Developers submit apps with a pull request to [`catalog/`](catalog/README.md).
+The head unit accepts only a signed catalog and never returns to a catalog with a lower serial number. The catalog exists in three formats with the same apps. Format 1 and 2 are signed with the Store release key. Format 3 is signed with a separate catalog key, which the release key vouches for in `catalog-key.txt`. Stores with format 3 support prefer it and fall back to format 2, then 1, only until they have accepted the newer format. Older Stores keep reading format 2 or 1. Each format has its own serial on the head unit. If a repository's published key differs from the catalog, the Store refuses to add it. Format 2 and 3 can withdraw versions of a listed app. **Check for updates** refreshes the catalog first, then neither offers nor installs a withdrawn version. If the installed version is withdrawn, it suggests **Restore previous version**. Developers submit apps with a pull request to [`catalog/`](catalog/README.md).
+
+Format 3 adds two protections:
+
+- **Revoked publisher keys.** The catalog lists keys the head unit must no longer trust, for every app, whether it came from the catalog or was added by hand. **Check for updates**, **Install** and **Update** then show “Publisher key revoked”, and a repository signed with such a key cannot be added. **Delete** stays available.
+- **Expiry.** Each format 3 catalog carries an expiry date, 90 days after signing by default. Once a head unit's saved catalog has expired and no newer one can be downloaded, the Store offers no install or update of the apps the catalog lists and adds no catalog app. The app screen shows “Catalog expired. Refresh it.” This keeps a head unit that cannot reach the catalog from silently missing withdrawals and revocations. Apps that are already installed keep running.
 
 #### Publish the catalog
 
-The catalog branch serves four files at its root: format 1 as `store-catalog.txt` and `store-catalog.txt.sig`, and format 2 as `store-catalog-2.txt` and `store-catalog-2.txt.sig`. Format 2 starts with the header `entrynav2-store-catalog 2` and is where new line types go. It adds `withdraw <id> <version>` lines after the apps, sorted by ID and version, from each submission's optional `withdrawn` list. The build writes both formats from the same submissions with the same serial. The head unit re-renders each file and accepts only its exact canonical bytes. Sign the merged submissions with the Store release key and a serial number higher than the published one, for example the date plus a counter.
+The Store release key is the trust root and stays offline. It signs only a delegation of the catalog key, `catalog-key.txt`, which names the catalog key's fingerprint and a generation number. Create the catalog key once and delegate it:
 
 ```sh
-python3 hu_store/store_catalog.py build catalog catalog-assets --serial 2026120801 --signing-key /path/to/private-key.pem
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out catalog-key.pem
+python3 hu_store/store_catalog.py delegate catalog-delegation --root-key /path/to/release-private-key.pem --catalog-key catalog-key.pem --generation 1
 ```
 
-Commit exactly those four files to the root of the `store-catalog` branch in one commit. For the first catalog, create that branch with its own history. Builds read the catalog from `https://raw.githubusercontent.com/elsi06/entrynav2_store/store-catalog`. Use `--catalog-url` with `build_image.py` to select another branch. The URL travels inside the signed Store plugin.
+To replace the catalog key, for example after a leak, delegate a new key with a higher generation. A head unit that accepted a generation refuses catalogs signed under every lower one.
+
+Sign the merged submissions with the catalog key and a serial number higher than the published one, for example the date plus a counter:
+
+```sh
+python3 hu_store/store_catalog.py build catalog catalog-assets --serial 2026121101 --catalog-key catalog-key.pem --delegation catalog-delegation
+```
+
+The output holds format 3 as `store-catalog-3.txt` and `store-catalog-3.txt.sig` plus `catalog-key.txt`, `catalog-key.txt.sig` and `catalog-key.pem`. `--valid-days` sets the expiry, up to 366 days. Publish a new catalog well before it expires. Format 3 starts with `entrynav2-store-catalog 3`, then `serial`, then `expires <Unix time>`, the `app` lines, the `withdraw` lines sorted by ID and version, and `revoke <fingerprint>` lines sorted, from [`catalog/revoked.txt`](catalog/README.md#revoke-a-publisher-key). The head unit re-renders each file and accepts only its exact canonical bytes.
+
+Stores without format 3 support still read format 1 and 2, which only the release key can sign. Add `--legacy-signing-key /path/to/release-private-key.pem` to write them as well, as `store-catalog.txt`, `store-catalog-2.txt` and their signatures. Without it they stay as last published, and older Stores keep that catalog. They never see revocations or expiry.
+
+Commit the output files to the root of the `store-catalog` branch in one commit, replacing the files with the same names. For the first catalog, create that branch with its own history. Builds read the catalog from `https://raw.githubusercontent.com/elsi06/entrynav2_store/store-catalog`. Use `--catalog-url` with `build_image.py` to select another branch. The URL travels inside the signed Store plugin.
 
 ### Add a repository in iDrive
 
@@ -254,7 +284,7 @@ python3 hu_store/check_user_source.py artifacts/hu-store/store.ext4 artifacts/hu
 python3 hu_store/check_catalog.py artifacts/hu-store/catalog-test
 ```
 
-`hu_store/check_catalog.py` builds an image that trusts a temporary Store key, serves a signed catalog over the simulated home WLAN, and adds and installs an app from it in iDrive. It also checks that a repository with a different key, an older catalog and a forged catalog are refused.
+`hu_store/check_catalog.py` builds an image that trusts a temporary Store key, serves a signed catalog over the simulated home WLAN, and adds and installs an app from it in iDrive. It also checks that a repository with a different key, an older catalog and a forged catalog are refused, and covers format 3: the delegated catalog key, key rotation, an expired catalog and revoked publisher keys.
 
 ## License
 

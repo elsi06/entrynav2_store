@@ -1,14 +1,18 @@
-Installer for the EntryNav2 Store on the car. The [install guide](https://github.com/elsi06/entrynav2_store/blob/main/docs/INSTALL-GUIDE.md) explains which file to pick and how to open it the first time.
+**Download one file, the one for your computer:**
 
-| Computer | File |
+| Your computer | Download |
 |---|---|
-| Windows 10/11 | `entry-store-installer-windows-x64.exe` |
-| Mac with Apple silicon | `entry-store-installer-macos-app.zip` |
-| Linux x64 | `entry-store-installer-linux-x64` |
-| Linux arm64 | `entry-store-installer-linux-arm64` |
-| Intel Mac or any computer with Python 3.8+ | `entry-store-installer.pyz` |
+| Windows 10 or 11 | **EntryNav2-Store-Installer-Windows.exe** |
+| Mac with an M1, M2, M3 or newer chip | **EntryNav2-Store-Installer-Mac.zip** |
+| Mac with an Intel chip | **EntryNav2-Store-Installer-Python.pyz** (needs Python 3.8 or newer) |
+| Linux PC | **EntryNav2-Store-Installer-Linux-x64** |
+| Raspberry Pi or other Linux on ARM | **EntryNav2-Store-Installer-Linux-ARM64** |
 
-The programs are not signed with an Apple or Microsoft certificate, so the first start shows a warning. Compare downloads with `SHA256SUMS`, or check where a program was built with `gh attestation verify FILE --repo elsi06/entrynav2_store`.
+Then follow the [install guide](https://github.com/elsi06/entrynav2_store/blob/main/docs/INSTALL-GUIDE.md). The installer downloads the Store by itself, so you need nothing from the other releases.
+
+The remaining files are only for checking and licensing: `SHA256SUMS` (checksums), `LICENSE` and `DISCLAIMER.md`. Ignore **Source code**.
+
+The programs are not signed with an Apple or Microsoft certificate, so the first start shows a warning. The guide shows how to open them. `gh attestation verify FILE --repo elsi06/entrynav2_store` confirms where a program was built.
 
 Licensed under PolyForm Noncommercial 1.0.0, see `LICENSE`. Use at your own risk, see `DISCLAIMER.md`.
 

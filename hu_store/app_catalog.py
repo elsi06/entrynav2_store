@@ -90,6 +90,7 @@ def build(directory, compiler, catalog, url=CATALOG_URL, bootstrap=None):
     (helpers / "reserved-repos").write_text("\n".join(sorted(repositories)) + "\n", encoding="ascii")
     for name, source in [("aa-install", "aa_install.sh"), ("store-native", "store_native.sh"),
                          ("store-native-user", "store_native.sh"), ("store-sources", "store_sources.sh"),
+                         ("catalog-lib.sh", "catalog_lib.sh"),
                          ("aa-release-key.pem", "aa-release-key.pem")]:
         shutil.copyfile(HERE / source, helpers / name)
     (helpers / "description-android-auto.txt").write_text(

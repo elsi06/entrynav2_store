@@ -166,15 +166,15 @@ class AskpassTest(unittest.TestCase):
 
         def answer(prompt):
             prompts.append(prompt)
-            return "s3cret pass" if "password" in prompt else None
+            return "s3cret päss€" if "password" in prompt else None
         server = askpass.Server(answer)
         try:
             env = server.environment()
             env["PYTHONPATH"] = str(ROOT)
             helper = server.helper()
             command = [helper] if sys.platform != "win32" else ["cmd", "/c", helper]
-            result = subprocess.run(command + ["root@hu's password:"], env=env, capture_output=True, text=True)
-            self.assertEqual((result.returncode, result.stdout), (0, "s3cret pass\n"))
+            result = subprocess.run(command + ["root@hu's password:"], env=env, capture_output=True)
+            self.assertEqual((result.returncode, result.stdout), (0, "s3cret päss€\n".encode("utf-8")))
             refused = subprocess.run(command + ["Continue (yes/no)?"], env=env, capture_output=True, text=True)
             self.assertEqual(refused.returncode, 1)
             env[askpass.ENV_TOKEN] = "forged"
