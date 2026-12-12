@@ -56,7 +56,6 @@ jobs:
         shell: bash
         timeout-minutes: 5
         run: |
-          ssh -V
           python -m pip install asyncssh==2.24.2
           python -m hu_installer.check_ssh_login "$PWD/dist/${{ matrix.name }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

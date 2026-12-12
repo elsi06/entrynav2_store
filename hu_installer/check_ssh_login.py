@@ -6,6 +6,7 @@ Usage: python -m hu_installer.check_ssh_login [HELPER]
 HELPER is a built installer executable to use as SSH_ASKPASS (as in a frozen
 build); without it the helper script from this checkout is used. Needs asyncssh."""
 import asyncio
+import subprocess
 import sys
 import tempfile
 import threading
@@ -89,6 +90,8 @@ def attempt(kbd):
     return ok
 
 
-print("ssh:", remote.find_ssh(), "helper:", HELPER or "(checkout)", flush=True)
+ssh = remote.find_ssh()
+version = subprocess.run([ssh, "-V"], capture_output=True, text=True)
+print("ssh:", ssh, (version.stderr or version.stdout).strip(), "| helper:", HELPER or "(checkout)", flush=True)
 results = [attempt(False), attempt(True)]
 sys.exit(0 if all(results) else 1)
