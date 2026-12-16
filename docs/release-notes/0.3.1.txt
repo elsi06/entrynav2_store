@@ -1,0 +1,5 @@
+Easier repository entry: Add repository now opens the iDrive speller instead of a long list of single characters. Enter the GitHub repository as owner/repository and select OK; github.com/owner/repository also works. Edit repository reopens the speller with the text entered.
+
+Safer app catalog: the catalog can now revoke publisher keys and expires 90 days after signing. A revoked key can no longer install, update or add an app; Delete stays available. Once a saved catalog has expired and no newer one can be loaded, the Store installs and updates no catalog app until the catalog is refreshed. Installed apps keep running.
+
+Update or restart only with the vehicle parked and its power supply secured. An update can fail and leave iDrive permanently unusable. Use at your own risk.
