@@ -1,6 +1,7 @@
 #include "bmw_framework.hpp"
 #include "aa_menu.hpp"
 #include "store_texts.h"
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -170,12 +171,55 @@ void catalogListing(unsigned message = 0) {
 }
 
 void editor(unsigned message = 0) {
-    // Keep the latest characters visible as the owner/repository grows.
+    // Keep the end of a long owner/repository visible.
     size_t len = strlen(input);
     char tail[32];
     snprintf(tail, sizeof(tail), "...%s", len > 24 ? input + len - 24 : input);
     textId(1112, message ? message : T_REPO_ENTER);
     text(1111, len > 24 ? tail : input);
+}
+
+// The iDrive speller (repository_layout.py) preloads its text from this model.
+const unsigned SpellerResult = 1150, SpellerEvent = 9005;
+void openSpeller() {
+    text(SpellerResult, input);
+    instance->triggerEvent(SpellerEvent);
+}
+
+// Accepts "owner/repository" and the forms a driver may type with the URL speller:
+// "github.com/owner/repository", "https://github.com/owner/repository/" and a ".git" suffix.
+// store-sources checks the result again before it contacts GitHub.
+bool takeRepository(const bmw::Parcel &value) {
+    const unsigned short empty[] = {0};
+    bmw::BasicString<unsigned short> typed(empty);
+    value.readWString(typed);
+    char text[sizeof(input)] = {};
+    size_t n = 0;
+    const unsigned short *p = typed.raw();
+    for (; p && *p; ++p) {
+        if (n + 1 >= sizeof(text))
+            return false;
+        unsigned c = *p;
+        if (c == ' ')
+            continue;
+        if (!(c < 128 && (isalnum(c) || c == '/' || c == '.' || c == '-' || c == '_' || c == ':')))
+            return false;
+        text[n++] = static_cast<char>(c);
+    }
+    const char *start = text;
+    static const char *const prefixes[] = {"https://", "http://", "www.github.com/", "github.com/"};
+    for (const char *prefix : prefixes)
+        if (!strncasecmp(start, prefix, strlen(prefix)))
+            start += strlen(prefix);
+    size_t len = strlen(start);
+    while (len && start[len - 1] == '/')
+        --len;
+    if (len > 4 && !strncasecmp(start + len - 4, ".git", 4))
+        len -= 4;
+    memmove(input, start, len);
+    input[len] = 0;
+    const char *slash = strchr(input, '/');
+    return slash && slash != input && slash[1] && !strchr(slash + 1, '/') && !strchr(input, ':');
 }
 
 unsigned failure(int code) {
@@ -300,13 +344,22 @@ bool action(void *, const bmw::Parcel &) {
         listing();
         fprintf(stderr, "EntryStore repositories opened\n");
     } else if (id == 5101) {
+        // Add repository opens the speller at once; OK looks the repository up.
         input[0] = 0;
         previewReady = false;
-        instance->triggerEvent(9001);
         editor();
+        openSpeller();
+        fprintf(stderr, "EntryStore repository speller opened\n");
+    } else if (id == 5103) {
+        previewReady = false;
+        openSpeller();
+        fprintf(stderr, "EntryStore repository speller opened\n");
     } else if (id == 5102) {
         previewReady = false;
-        editor(start("discover") ? T_REPO_LOOKING_UP : T_REPO_LOOKUP_FAILED);
+        if (!input[0])
+            openSpeller();
+        else
+            editor(start("discover") ? T_REPO_LOOKING_UP : T_REPO_LOOKUP_FAILED);
     } else if ((id == 5106 || id == 5107) && previewReady) {
         reviewed = id == 5106;
         instance->triggerEvent(reviewed ? 9003 : 9002);
@@ -319,19 +372,27 @@ bool action(void *, const bmw::Parcel &) {
         const Source &entry = rows[id - 5110];
         if (entry.id[0])
             openRepositoryApp(entry.id, entry.name, entry.repo);
-    } else if (id == 5103 || id >= 5200) {
-        previewReady = false;
-        size_t len = strlen(input);
-        if (id == 5103) {
-            if (len)
-                input[len - 1] = 0;
-        } else if (len + 1 < sizeof(input)) {
-            input[len] = id - 5200;
-            input[len + 1] = 0;
-        }
-        editor();
-        fprintf(stderr, "EntryStore repository input=%s\n", input);
     }
+    return true;
+}
+
+// The speller's OK: show what was entered and look it up right away.
+bool spellerResult(void *, const bmw::Parcel &value) {
+    if (child)
+        return true;
+    previewReady = false;
+    const bool valid = takeRepository(value);
+    fprintf(stderr, "EntryStore repository input=%s valid=%d\n", input, valid);
+    instance->triggerEvent(9001);
+    if (!valid)
+        editor(T_REPO_FORMAT);
+    else
+        editor(start("discover") ? T_REPO_LOOKING_UP : T_REPO_LOOKUP_FAILED);
+    return true;
+}
+
+// Sent while the driver types; the result action carries the complete text.
+bool spellerInput(void *, const bmw::Parcel &) {
     return true;
 }
 } // namespace
@@ -341,5 +402,8 @@ void registerRepositories(bmw::PluginApp *app) {
     instance = app;
     evo::app::makeRunnable(poll, finished);
     evo::app::makeRunnable(settle, settled);
+    // repository_layout.py declares these speller actions; they read the speller's text.
+    addAction(app, 5130, spellerResult);
+    addAction(app, 5131, spellerInput);
 #include "repository_actions.inc"
 }
