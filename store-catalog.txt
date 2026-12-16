@@ -1,0 +1,3 @@
+entrynav2-store-catalog 1
+serial 2026121601
+app bordcomputer 0CF95BB4C4458631C01B875EA6FC81E1E0A7B9293555EC7BAC7D5DEEAAFA03DC elsi06/entrynav2-bordcomputer Bordcomputer (Beta)
