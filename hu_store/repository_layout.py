@@ -1,7 +1,9 @@
 """Add repository enrollment and browsing to the existing iDrive Apps menu."""
-import string
 import xml.etree.ElementTree as ET
 import zipfile
+
+SPELLER = 1005
+URL_SPELLER = "6"
 
 
 def extend(package, generated):
@@ -67,13 +69,28 @@ def extend(package, generated):
     button(catalog, 1718, 5125, "Next page", component=10914)
     button(catalog, 1719, 5126, "Refresh catalog")
 
-    keyboard = state(1001, "GitHub owner/repository")
-    message(keyboard, 1112)
-    line(keyboard, 1111)
-    button(keyboard, 1712, 5102, "Look up repository")
-    button(keyboard, 1713, 5103, "Backspace")
-    for char in "/" + string.ascii_lowercase + string.digits + "-_." + string.ascii_uppercase:
-        button(keyboard, 1800 + ord(char), 5200 + ord(char), char)
+    # Shows the entered repository and the lookup result. Add repository opens the speller directly.
+    entry = state(1001, "GitHub owner/repository")
+    message(entry, 1112)
+    line(entry, 1111)
+    button(entry, 1712, 5102, "Look up repository")
+    button(entry, 1713, 5103, "Edit repository")
+
+    # The iDrive speller, as for the Wi-Fi password. Input type 6 is the URL speller of
+    # CAbstractInputHmiState::getSpellerUsecase (HSU_URL): letters, digits, "/", "." and "-",
+    # shown in clear text. The HMI preloads it from resultModel 1150 and sends the whole text
+    # with resultAction 5130 when the driver selects OK.
+    ET.SubElement(app.find("events"), "focusEvent", id=str(8000 + SPELLER), target=str(SPELLER))
+    speller = ET.SubElement(app.find("hmiStates"), "inputHmiState", id=str(SPELLER),
+                            text="GitHub owner/repository", textModel=model(12001, "GitHub owner/repository"),
+                            inputType=URL_SPELLER)
+    ET.SubElement(app.find("models"), "raDataModel", id="1150")
+    models.add(1150)
+    # repository_menu.cpp registers these two itself: they read the speller's text.
+    for action in (5130, 5131):
+        ET.SubElement(app.find("actions"), "raAction", id=str(action))
+    ET.SubElement(ET.SubElement(speller, "components"), "input", id=str(next(serial)), textModel="12001",
+                  resultModel="1150", action="5131", resultAction="5130", inputType=URL_SPELLER)
 
     review = state(1002, "Publisher SHA-256 (1/2)")
     for number in (1130, 1133, 1134):

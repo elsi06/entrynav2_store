@@ -232,7 +232,7 @@ Commit the output files to the root of the `store-catalog` branch in one commit,
 
 ### Add a repository in iDrive
 
-Connect to Wi-Fi and open **Media/Radio → Apps → Repositories → Add repository**. Enter the GitHub repository as `owner/repository` using the controller and look it up. The Store looks for the signed publisher details on the repository’s dedicated Store channel and supports older repositories that publish them with the latest stable release. Compare the displayed SHA-256 public-key fingerprint with the one supplied independently by the publisher, then confirm trust.
+Connect to Wi-Fi and open **Media/Radio → Apps → Repositories → Add repository**. The iDrive speller opens. Enter the GitHub repository as `owner/repository` and select **OK**; a pasted-style `github.com/owner/repository` also works. The Store looks it up at once, and **Edit repository** reopens the speller with the text entered. The Store looks for the signed publisher details on the repository’s dedicated Store channel and supports older repositories that publish them with the latest stable release. Compare the displayed SHA-256 public-key fingerprint with the one supplied independently by the publisher, then confirm trust.
 
 Open the app under **Repositories** and select **Check for updates**. Select **Description** to read what the app does before installation. Use **Release notes**, **Install**, **Update**, and **Delete** as you would for a catalog app. The Store remembers the repository and its publisher key across restarts. Deleting the app works offline and leaves the repository available for reinstallation. Updates must verify against the saved key.
 

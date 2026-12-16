@@ -44,7 +44,7 @@ id	key	en	de
 		Previous page	Zurückblättern
 		Add repository	Repository hinzufügen
 		Look up repository	Repository suchen
-		Backspace	Zeichen löschen
+		Edit repository	Repository bearbeiten
 		Trust and add	Vertrauen und hinzufügen
 		Next: verify key	Weiter: Schlüssel prüfen
 		Previous	Zurück
@@ -123,6 +123,7 @@ id	key	en	de
 20109	repo_lookup_failed	Could not start lookup	Suche konnte nicht starten
 20110	repo_saving	Saving repository …	Repository wird gespeichert …
 20111	repo_save_failed	Could not save repository	Speichern fehlgeschlagen
+20112	repo_format	Use the form owner/repository	Format: Inhaber/Repository
 20120	catalog_none	No catalog yet. Select Refresh.	Kein Katalog. Bitte aktualisieren.
 20121	catalog_select	Select an app	App auswählen
 20122	catalog_empty	No apps in catalog	Keine Apps im Katalog

@@ -73,10 +73,29 @@ def open_repositories(emulator, position=3, opened="repositories opened"):
             DOWN * position + PRESS + hmi(opened))
 
 
+def turn(steps):
+    return f"lab_knob_turn {steps}\n#sleep 1\n" if steps else ""
+
+
+def spell(text):
+    """Type on the iDrive URL speller and select OK.
+
+    Its ring runs a-z, ".", "-", "/", "a@", OK, delete, EN and back to "a"; turning right moves
+    forward and it opens on "p". Reach OK backwards from "a" one detent at a time: long turns
+    can end one detent short, and delete takes a detent without showing focus.
+    """
+    ring = "abcdefghijklmnopqrstuvwxyz.-/"
+    position, keys = ring.index("p"), ""
+    for char in text:
+        keys += turn(ring.index(char) - position) + "#screenshot\n" + PRESS
+        position = ring.index(char)
+    return keys + turn(-position) + turn(-1) + turn(-1) + turn(-1) + "#screenshot\n" + PRESS
+
+
 def enroll():
-    # Initial focus is Look up. Enter a, /, b, then return to Look up.
-    return (f"test ! -e {SOURCE}\n" + PRESS + DOWN * 3 + PRESS + UP + PRESS + DOWN * 2 + PRESS +
-            hmi(f"repository input={REPO}") + UP * 4 + PRESS + hmi("repository operation=discover result=0") +
+    # Add repository opens the speller. OK looks the repository up at once.
+    return (f"test ! -e {SOURCE}\n" + PRESS + wait_for("/run/dlt-receive.log", "recording state 1005 for app") +
+            spell(REPO) + hmi(f"repository input={REPO} valid=1") + hmi("repository operation=discover result=0") +
             f"test ! -e {SOURCE} && $BB cmp /run/entry-store-source-preview/FINGERPRINT /export/expected-fingerprint\n" +
             wait_for("/run/dlt-receive.log", "recording state 1002 for app") + "#screenshot\n" + PRESS +
             wait_for("/run/dlt-receive.log", "recording state 1003 for app") + "#screenshot\n" + PRESS +
