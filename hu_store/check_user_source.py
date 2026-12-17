@@ -63,10 +63,18 @@ def operation(name, code=0):
     return hmi(f"{TITLE} operation={name} result={code}")
 
 
-def open_repositories(emulator, position=3, opened="repositories opened"):
+# Moves the files the running system keeps open off /, so / can be remounted read-only later.
+# The copies live on /export, which this run discards: only the last phase may use it.
+RELOCATE = """mkdir /export/var-local /export/volatile && cp -a /var/local/. /export/var-local && cp -a /var/volatile/. /export/volatile
+mount --bind /export/var-local /var/local && mount -o remount,bind,rw,nosuid,nodev,noexec /var/local && mount --bind /export/volatile /var/volatile
+"""
+
+
+def open_repositories(emulator, position=3, opened="repositories opened", relocate=False):
     network = (HERE / "wifi-test.cmds").read_text().split('"$w" off')[0]
     setup = (emulator / "android_auto/hmi.cmds").read_text().split("#screenshot")[0]
-    return (f"date -u -s '{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}'\n" + network + setup +
+    return (f"date -u -s '{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}'\n" + (RELOCATE if relocate else "") +
+            network + setup +
             "lab_hardkey_press MEDIA\n#sleep 3\nlab_knob_init\n" + DOWN * 3 +
             wait_for("/run/dlt-receive.log", "Preview for entryPoint of app 'MiniExtensions'") +
             PRESS + wait_for("/run/dlt-receive.log", "recording state 10 for app") +
@@ -103,20 +111,26 @@ def enroll():
             f'test "$(cat {SOURCE}/REPO)" = {REPO} && $BB cmp {SOURCE}/KEY.pem /export/expected-key.pem\n')
 
 
+# A vehicle mounts / read-only: updates, deletes and installs must open their own write window
+# and leave / read-only again.
+READ_ONLY = "awk '$2==\"/\" && $3==\"ext4\" && $4~/^ro,/{ok=1} END{exit !ok}' /proc/mounts\n"
+MOUNT_READ_ONLY = "cd /tmp; mount -o remount,ro /\n" + READ_ONLY
+
+
 def install():
-    # Not installed and not checked: Check for updates (focused), Description.
-    return (DOWN + PRESS + hmi(f"{TITLE} action=0") +
-            DOWN + PRESS + hmi(f"description app={APP} available=1") +
+    # Not installed: opening the app checks by itself, Check for updates keeps the focus.
+    # Offered: Install, Check for updates (focused), Release notes, Description.
+    return (DOWN + PRESS + hmi(f"{TITLE} action=0") + operation("check") +
+            DOWN * 2 + PRESS + hmi(f"description app={APP} available=1") +
             f"test ! -e {EXECUTABLE} && $BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n"
             "#screenshot\n" + PRESS + hmi("description page=2/2") + "#screenshot\n" +
-            "lab_hardkey_press BACK\n#sleep 3\n" + UP * 5 + PRESS + operation("check") +
-            # Offered: Install, Check for updates, Release notes, Description.
+            "lab_hardkey_press BACK\n#sleep 3\n" +
             UP * 5 + PRESS + operation("install") + f'test "$({EXECUTABLE})" = 1.0.0\n#screenshot\n')
 
 
 def update_and_delete(channel="releases/latest/download"):
     feed = f"/export/{REPO}/{channel}"
-    return (f'test "$(cat {SOURCE}/REPO)" = {REPO} && test "$({EXECUTABLE})" = 1.0.0\n' +
+    return (f'test "$(cat {SOURCE}/REPO)" = {REPO} && test "$({EXECUTABLE})" = 1.0.0\n' + MOUNT_READ_ONLY +
             DOWN + PRESS + hmi(f"{TITLE} action=0") + PRESS + operation("check") +
             # Newer release: Update, Check for updates, Release notes, Description, Delete, Delete app data.
             UP * 6 + DOWN * 2 + PRESS + hmi("notes version=1.1.0 available=1") + "#screenshot\n" +
@@ -127,10 +141,14 @@ def update_and_delete(channel="releases/latest/download"):
             f'test "$({EXECUTABLE})" = 1.1.0\n#screenshot\n' +
             # Up to date with a kept slot: Check, Release notes, Description, Restore version, Delete, Delete app data.
             '"$w" off && test ! -e /sys/class/net/minihome\n' + UP * 6 + DOWN * 4 + PRESS + operation("delete") +
-            f"test ! -e /opt/entry-store-apps/{APP} && test -s {SOURCE}/KEY.pem\n#screenshot\n" +
+            f"test ! -e /opt/entry-store-apps/{APP} && test -s {SOURCE}/KEY.pem\n#screenshot\n" + READ_ONLY +
             # Removed, 1.1.0 still offered: Install, Check for updates, Release notes, Description, Delete app data.
             UP * 6 + DOWN * 3 + PRESS + hmi(f"description app={APP} available=1") +
-            f"$BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n")
+            f"$BB cmp /run/entry-store-app-offers/{APP}/DESCRIPTION /export/expected-description\n" +
+            # Installing again creates the app's directory on the read-only root, as on a vehicle.
+            '"$w" connect 53746f72654c6162 </dev/null && test -s /run/mini-extensions/lease && "$w" internet\n' +
+            "lab_hardkey_press BACK\n#sleep 3\n" + UP * 6 + PRESS + operation("install") +
+            f'test "$({EXECUTABLE})" = 1.1.0\n#screenshot\n' + READ_ONLY)
 
 
 def verify(run_dir, script):
@@ -178,11 +196,12 @@ def main():
             run_dir = output / version
             run_dir.mkdir()
             script = run_dir / "controls.cmds"
-            script.write_text(open_repositories(emulator) + controls)
+            # The last phase runs on a read-only root, as a vehicle does.
+            script.write_text(open_repositories(emulator, relocate=version == "1.1.0") + controls)
             product_vm.run(SimpleNamespace(commands=script, probe=False, width=1280, height=480,
                                            display="none"), run_dir=run_dir, seed_dir=seed, persistent_image=disk)
             verify(run_dir, script)
-    print("PASS: iDrive repository enrollment, paged description before install, reboot, release notes, signed update and offline deletion")
+    print("PASS: iDrive repository enrollment, automatic check, paged description before install, reboot, release notes, update, offline deletion and a new install on a read-only root")
 
 
 if __name__ == "__main__":

@@ -268,12 +268,19 @@ void enterAppScreen(bool focusMain) {
         evo::app::postRunnable(instance, settle, 600);
     }
 }
+bool run(int action, const char *digest);
 void open(const App *app) {
     selected = app;
     reviewAction = 0;
     status = child && !strcmp(selected->id, runningId) ? T_STATUS_WORKING : 0;
     enterAppScreen(true);
     fprintf(stderr, "EntryStore %s action=0\n", selected->name);
+    // Not installed and no release known yet, for example right after adding it from the catalog:
+    // look for one at once, so Install appears without a separate Check for updates.
+    if (!child && !*installed && !external && !*offered) {
+        showAfterCheck = false;
+        run(904, nullptr);
+    }
 }
 template <unsigned index> bool openApp(void *, const bmw::Parcel &) {
     open(&catalog[index]);

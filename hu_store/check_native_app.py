@@ -65,8 +65,8 @@ def commands(emulator):
             wait("/run/dlt-receive.log","Preview for entryPoint of app 'MiniExtensions'") +
             press + wait("/run/dlt-receive.log","recording state 10 for app") +
             down*2 + press + wait("/run/hmi.log","EntryStore Sample reader action=0") + "#screenshot\n" +
-            # Not installed and not checked: Check for updates, Description. The check has the focus.
-            press + result("check") + f'test "$($BB cat {offer}/PERMISSIONS)" = network\n#screenshot\n' +
+            # Not installed: opening the app checks by itself.
+            result("check") + f'test "$($BB cat {offer}/PERMISSIONS)" = network\n#screenshot\n' +
             # Offered: Install, Check, Release notes, Description. Install opens the review on Cancel.
             at(0) + review("network") + press +
             wait("/run/hmi.log", "EntryStore Sample reader review=cancel") + f"test ! -e {slots}\n" +
