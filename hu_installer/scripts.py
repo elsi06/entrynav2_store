@@ -183,6 +183,8 @@ grep -E ' / | /opt | /var/local | /tmp ' /proc/mounts
 df -k / /opt /tmp /var/local 2>&1
 ls -la /opt/entry-store /opt/entry-store/slots /var/local/data/entry-store /var/local/data/entry-store/updater 2>&1
 for f in /run/entry-store-*; do [ -f "$f" ] && echo "$f: $(head -c 200 "$f" | tr '\n' ' ')"; done
+echo '--- Store updater log, kept across restarts'
+for f in /var/local/data/entry-store/updater/store.log.1 /var/local/data/entry-store/updater/store.log; do [ -f "$f" ] && tail -n 200 "$f"; done
 echo @@files_end
 """
 

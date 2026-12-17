@@ -535,7 +535,9 @@ int main(int argc, char **argv) {
     const char *version = argc == 6 ? argv[4] : NULL;
     const char *payload = argc == 6 ? argv[5] : NULL;
 #ifdef STORE_AA_WRITE_WINDOW
-    if (aa) {
+    /* Every app's slots and its plugin link live on the root filesystem, which a vehicle mounts
+       read-only: open the guarded write window for native apps too, not only for Android Auto. */
+    {
         struct aa_write_window window = {-1, -1, -1};
         int result = FAIL;
         if (aa_begin_write(&window))

@@ -64,3 +64,6 @@ mv -f "$tmp" "$root/bootstrap-generation"
 tmp=
 sync
 printf 'bootstrap %s\n' "$new" >> "$R/run/entry-store-boot.log"
+if [ ! -L "$state/store.log" ]; then
+    printf '%s bootstrap %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$new" >> "$state/store.log" 2>/dev/null || :
+fi

@@ -5,6 +5,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -294,6 +296,53 @@ void registerStoreUpdate(bmw::PluginApp *app) {
     evo::app::addAction(app, 3747, handle<3747>);
 }
 
+namespace {
+// The slot whose libMiniExtensions.so this process mapped, or 0.
+char loadedSlot() {
+    FILE *maps = fopen("/proc/self/maps", "r");
+    if (!maps) return 0;
+    char line[512], slot = 0;
+    const char *prefix = " /opt/entry-store/slots/";
+    while (!slot && fgets(line, sizeof(line), maps)) {
+        const char *at = strstr(line, prefix);
+        if (!at) continue;
+        at += strlen(prefix);
+        if ((at[0] == 'A' || at[0] == 'B') && !strcmp(at + 1, "/libMiniExtensions.so\n")) slot = at[0];
+    }
+    fclose(maps);
+    return slot;
+}
+}  // namespace
+
+void storeLog(const char *event) {
+    // Only on the vehicle layout: its updater directory is on the data partition.
+    const char *directory = "/var/local/data/entry-store/updater";
+    if (access(directory, W_OK) != 0) return;
+    char slot = loadedSlot(), version[24] = "?";
+    if (slot) {
+        char path[64];
+        snprintf(path, sizeof(path), "/opt/entry-store/slots/%c/VERSION", slot);
+        if (FILE *file = fopen(path, "r")) {
+            if (!fgets(version, sizeof(version), file)) strcpy(version, "?");
+            fclose(file);
+        }
+        version[strcspn(version, "\r\n")] = 0;
+    }
+    char stamp[32] = "?";
+    time_t now = time(nullptr);
+    struct tm local;
+    if (localtime_r(&now, &local)) strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
+    int fd = open("/var/local/data/entry-store/updater/store.log", O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    char line[160];
+    int length = snprintf(line, sizeof(line), "%s plugin %s, slot %c version %s\n", stamp, event, slot ? slot : '?', version);
+    if (length > 0) {
+        ssize_t written = write(fd, line, static_cast<size_t>(length) < sizeof(line) ? length : sizeof(line) - 1);
+        (void)written;
+    }
+    close(fd);
+}
+
 // Called only when the driver opens Apps, after the OEM integrated the plugin.
 void confirmStoreTrial() {
     const char *trial = "/var/local/data/entry-store/updater/trial";
@@ -311,8 +360,12 @@ void confirmStoreTrial() {
     while (fgets(line, sizeof(line), maps)) {
         if (strstr(line, expected)) {
             unlink(trial);
-            break;
+            fclose(maps);
+            sync();
+            storeLog("confirmed the trial, Apps opened");
+            return;
         }
     }
     fclose(maps);
+    storeLog("Apps opened, but the trial's slot is not loaded");
 }

@@ -139,8 +139,8 @@ def controls():
             hmi("Sample reader action=0") +
             f'test "$(cat {SOURCE}/REPO)" = {REPO} && $BB cmp {SOURCE}/KEY.pem /export/expected-key.pem && '
             f'test "$(cat {SOURCE}/CHANNEL)" = {CHANNEL}\n' +
-            # Not installed: Check for updates has the focus. Offered: Install comes first.
-            PRESS + operation("check") + UP * 5 + PRESS + operation("install") +
+            # Not installed: opening the app checks by itself. Offered: Install comes first.
+            operation("check") + UP * 5 + PRESS + operation("install") +
             f'test "$({EXECUTABLE})" = 1.0.0 && test "$(cat {TILES})" = "tiles 1.0.0"\n' +
             f"$BB ls -ld {DATA} | $BB grep -q '^drwx------' && echo kept > {DATA}/settings\n#screenshot\n" +
             # Installed: Check for updates, Release notes, Description, Delete, Delete app data.

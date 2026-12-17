@@ -561,6 +561,9 @@ bool init(bmw::PluginApp *app) {
     addStateHandler(app, 13, 1, networkFocus);
 #include "actions.inc"
     bool ok = app->onInit();
+#ifdef STORE_EMBEDDED_WIFI
+    storeLog(ok ? "loaded" : "failed to initialise");
+#endif
     if (ok && access("/var/local/data/mini-extensions/auto", F_OK) == 0)
         launch("restore");
     return ok;

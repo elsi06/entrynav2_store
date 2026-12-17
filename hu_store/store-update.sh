@@ -11,7 +11,23 @@ if [ "$(readlink "$state/current")" = "$vehicle/current" ]; then state=$vehicle;
 slots=$root/slots
 files="VERSION libMiniExtensions.so MiniExtensions.manifest MiniExtensions.xml MiniExtensions_ALL_Texts.zip MiniExtensions_ALL_Images.zip LICENSE.md NOTICE"
 
-log() { printf '%s\n' "$*" >>/run/entry-store-boot.log; }
+journal=$vehicle/store.log
+# A line kept on the vehicle's data partition, so a rollback can still be explained after later
+# restarts. The plugin adds its own lines (loaded, Apps opened) to the same file.
+note() {
+    [ -d "$vehicle" ] && [ ! -L "$journal" ] || return 0
+    size=0
+    if [ -f "$journal" ]; then size=$("$bb" wc -c < "$journal") || size=0; fi
+    if [ "$size" -gt 65536 ]; then "$bb" mv -f "$journal" "$journal.1" 2>/dev/null || :; fi
+    printf '%s updater %s\n' "$("$bb" date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >>"$journal" 2>/dev/null || :
+}
+# The boot history: this start's file in /run, and the kept file.
+log() {
+    printf '%s\n' "$*" >>/run/entry-store-boot.log 2>/dev/null || :
+    note "$*"
+}
+
+slot_version() { "$bb" cat "$slots/$1/VERSION" 2>/dev/null || echo "?"; }
 
 current_slot() {
     case "$("$bb" readlink "$state/current")" in
@@ -40,6 +56,7 @@ stop_candidate() {
 }
 
 rollback() {
+    note "trial $(slot_version "$candidate") failed: $1"
     "$root/store-switch" "$prior"
     "$bb" rm -f "$state/trial"
     "$bb" sync
@@ -49,7 +66,7 @@ rollback() {
 boot() {
     # An interrupted trial is never promoted on the following boot.
     if [ -f "$state/trial" ]; then
-        read_record "$state/trial" && rollback
+        read_record "$state/trial" && rollback "restarted before it was confirmed"
         exec "$real" "$@"
     fi
     [ -f "$state/pending" ] || exec "$real" "$@"
@@ -58,7 +75,7 @@ boot() {
     "$bb" mv "$state/pending" "$state/trial"
     "$bb" sync
     if ! "$root/store-switch" "$candidate"; then
-        rollback
+        rollback "slot switch failed"
         exec "$real" "$@"
     fi
     log "trial $("$bb" cat "$slots/$candidate/VERSION")"
@@ -86,9 +103,11 @@ boot() {
         rounds=$((rounds+1))
         "$bb" sleep 1
     done
+    if kill -0 "$child" 2>/dev/null; then reason="no successful plugin integration within 150 s"
+    else reason="iDrive exited after $rounds s"; fi
     stop_candidate
     trap - TERM INT
-    rollback
+    rollback "$reason"
     exec "$real" "$@"
 }
 
@@ -238,7 +257,9 @@ prepare_vehicle() {
     "$bb" flock -n 9 || return 0
     if [ -f "$state/trial" ]; then
         read_record "$state/trial" || return 1
-        rollback
+        # The plugin confirms when the driver opens Apps with it loaded; store.log shows
+        # whether it was loaded and whether Apps was opened before this start.
+        rollback "not confirmed in Apps before this start"
     elif [ -f "$state/pending" ]; then
         read_record "$state/pending" && [ "$(current_slot)" = "$prior" ] || return 1
         "$bb" mv "$state/pending" "$state/trial"
@@ -246,6 +267,7 @@ prepare_vehicle() {
         "$root/store-switch" "$candidate"
         log "trial $("$bb" cat "$slots/$candidate/VERSION")"
     fi
+    note "iDrive start, slot $(current_slot || echo ?) version $(slot_version "$(current_slot || echo ?)")"
 }
 
 case "${1:-}" in

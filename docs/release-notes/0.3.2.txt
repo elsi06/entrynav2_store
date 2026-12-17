@@ -1,0 +1,7 @@
+Apps install on the car: installing, updating and deleting an app such as Bordcomputer no longer fails with "Installer refused changes". The Store now briefly makes the read-only system writable for every app, as it already did for Android Auto, and makes it read-only again afterwards.
+
+Install appears at once: opening an app that is not installed, for example after adding it from the app catalog, looks for its release right away. A separate Check for updates is no longer needed.
+
+Update log that survives restarts: the Store keeps a record of each iDrive start, update trial, confirmation and rollback with its reason. The installer's support file includes it. An update is confirmed once Apps is opened after the restart; open Apps before restarting again.
+
+Update or restart only with the vehicle parked and its power supply secured. An update can fail and leave iDrive permanently unusable. Use at your own risk.

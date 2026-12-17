@@ -29,9 +29,9 @@ rm "$root/bootstrap-generation" && echo '# generation 1' >> "$root/store-update.
 sync; mount -o remount,ro / && awk '$2=="/" && $3=="ext4" && $4~/^ro,/{ok=1} END{exit !ok}' /proc/mounts
 '''
 
-VERIFY = '''test "$(cat "$root/bootstrap-generation")" = 2
+VERIFY = '''test "$(cat "$root/bootstrap-generation")" = 3
 cmp /tmp/new-update.sh "$root/store-update.sh" && cmp /tmp/new-access.sh "$root/wifi/access.sh"
-awk '$0=="bootstrap 2"{found=1} END{exit !found}' /run/entry-store-boot.log
+awk '$0=="bootstrap 3"{found=1} END{exit !found}' /run/entry-store-boot.log
 test "$(readlink "$root/current")" = "$state/current" && test "$(cat "$root/current/VERSION")" = 1.0.0
 ls -la "$root" "$root/wifi" && cat /run/entry-store-boot.log
 awk '$2=="/" && $3=="ext4" && $4~/^ro,/{ok=1} END{exit !ok}' /proc/mounts
